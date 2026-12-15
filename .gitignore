@@ -1,0 +1,12 @@
+# CocoaPods generated source checkout
+Pods/
+
+# Xcode build products and user state
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.build/
+
+# Local signing and developer-only settings
+*.mobileprovision
+*.p12
