@@ -249,6 +249,8 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     private var conversation: ConversationRecord
     private let provider: ProviderRecord
     private let assistant: AssistantRecord?
+    private let transcriptScrollView = UIScrollView()
+    private let messageStack = UIStackView()
     private let transcriptView = UITextView()
     private let inputViewBox = UITextView()
     private let inputPlaceholder = UILabel()
@@ -275,6 +277,8 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     private var pendingDocumentContext: [String] = []
     private var pendingApprovalAlert: UIAlertController?
     private var pendingApprovalBox: ToolApprovalContinuationBox?
+    private var liveStreamingText = ""
+    private var liveStreamingStartedAt: Date?
     private let minimumComposerTextHeight: CGFloat = 52
     private let maximumComposerTextHeight: CGFloat = 132
 
@@ -304,10 +308,22 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
             UIBarButtonItem(title: "创建分支", style: .plain, target: self, action: #selector(createBranch))
         ]
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "提示词", style: .plain, target: self, action: #selector(showPromptPresets))
+        transcriptScrollView.alwaysBounceVertical = true
+        transcriptScrollView.keyboardDismissMode = .interactive
+        transcriptScrollView.showsVerticalScrollIndicator = false
+        messageStack.axis = .vertical
+        messageStack.alignment = .fill
+        messageStack.spacing = 26
+        transcriptScrollView.addSubview(messageStack)
+
+        // This remains as an accessibility and UI-test mirror. The visible transcript is the message stack above.
         transcriptView.isEditable = false
-        transcriptView.isSelectable = true
-        transcriptView.alwaysBounceVertical = true
-        transcriptView.backgroundColor = .systemBackground
+        transcriptView.isSelectable = false
+        transcriptView.isUserInteractionEnabled = false
+        transcriptView.backgroundColor = .clear
+        transcriptView.textColor = .clear
+        transcriptView.tintColor = .clear
+        transcriptView.alpha = 0.01
         transcriptView.font = .preferredFont(forTextStyle: .body)
         transcriptView.accessibilityIdentifier = "chat.transcript"
         inputViewBox.font = .preferredFont(forTextStyle: .body)
@@ -348,11 +364,20 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         composer.addSubview(attachButton)
         composer.addSubview(voiceButton)
         composer.addSubview(sendButton)
+        view.addSubview(transcriptScrollView)
         view.addSubview(transcriptView)
         view.addSubview(composer)
-        transcriptView.snp.makeConstraints {
+        transcriptScrollView.snp.makeConstraints {
             $0.top.leading.trailing.equalTo(view.safeAreaLayoutGuide)
             $0.bottom.equalTo(composer.snp.top)
+        }
+        messageStack.snp.makeConstraints {
+            $0.edges.equalTo(transcriptScrollView.contentLayoutGuide).inset(UIEdgeInsets(top: 18, left: 18, bottom: 24, right: 18))
+            $0.width.equalTo(transcriptScrollView.frameLayoutGuide).offset(-36)
+        }
+        transcriptView.snp.makeConstraints {
+            $0.top.leading.equalTo(view.safeAreaLayoutGuide)
+            $0.width.height.equalTo(1)
         }
         composer.snp.makeConstraints {
             $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
@@ -441,18 +466,83 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
 
     private func renderSavedMessages() {
         let messages = (try? AppDatabase.shared.messages(for: conversation.id)) ?? []
-        let transcript = NSMutableAttributedString()
-        for (index, message) in messages.enumerated() {
-            if index > 0 { transcript.append(NSAttributedString(string: "\n\n────────\n\n", attributes: [.foregroundColor: UIColor.tertiaryLabel])) }
-            let sender = message.role == "user" ? "你" : (message.role == "tool" ? "工具" : provider.name)
-            transcript.append(NSAttributedString(string: "\(sender)\n", attributes: [
-                .font: UIFont.preferredFont(forTextStyle: .caption1).withTraits(.traitBold),
-                .foregroundColor: message.role == "user" ? UIColor.systemBlue : UIColor.secondaryLabel
-            ]))
-            transcript.append(renderMessageBody(message.content))
+        messageStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+
+        var accessibilityParts: [String] = []
+        for message in messages {
+            let visible = displayContent(message.content)
+            accessibilityParts.append((message.role == "user" ? "你" : message.role == "tool" ? "工具" : provider.name) + "\n" + visible)
+            messageStack.addArrangedSubview(makeMessageRow(role: message.role, storedContent: message.content))
         }
-        transcriptView.attributedText = transcript
-        DispatchQueue.main.async { [weak self] in self?.scrollTranscriptToBottom() }
+
+        if sendingTask != nil || !liveStreamingText.isEmpty {
+            let elapsed = liveStreamingStartedAt.map { max(1, Int(Date().timeIntervalSince($0).rounded())) }
+            let liveContent = liveStreamingText.isEmpty ? "" : liveStreamingText
+            messageStack.addArrangedSubview(makeMessageRow(role: "assistant", storedContent: liveContent, isLive: true, thinkingDuration: elapsed))
+            if !liveContent.isEmpty { accessibilityParts.append("\(provider.name)\n\(liveContent)") }
+        }
+
+        transcriptView.text = accessibilityParts.joined(separator: "\n\n")
+        DispatchQueue.main.async { [weak self] in
+            self?.transcriptScrollView.layoutIfNeeded()
+            self?.scrollTranscriptToBottom()
+        }
+    }
+
+    private func makeMessageRow(role: String, storedContent: String, isLive: Bool = false, thinkingDuration: Int? = nil) -> UIView {
+        let row = UIView()
+        row.backgroundColor = .clear
+
+        if role == "user" {
+            let bubble = makeRichTextView(renderMessageBody(storedContent), inset: UIEdgeInsets(top: 11, left: 16, bottom: 12, right: 16))
+            bubble.backgroundColor = UIColor(red: 0.93, green: 0.95, blue: 1.0, alpha: 1)
+            bubble.layer.cornerRadius = 24
+            bubble.layer.cornerCurve = .continuous
+            row.addSubview(bubble)
+            bubble.snp.makeConstraints {
+                $0.top.bottom.trailing.equalToSuperview()
+                $0.leading.greaterThanOrEqualToSuperview().offset(52)
+                $0.width.lessThanOrEqualTo(row.snp.width).multipliedBy(0.82)
+            }
+            return row
+        }
+
+        let content = UIStackView()
+        content.axis = .vertical
+        content.alignment = .fill
+        content.spacing = 9
+        row.addSubview(content)
+        content.snp.makeConstraints { $0.edges.equalToSuperview() }
+
+        let duration = thinkingDuration ?? 1
+        let thinking = UIButton(type: .system)
+        thinking.contentHorizontalAlignment = .left
+        thinking.titleLabel?.font = .preferredFont(forTextStyle: .body)
+        thinking.setTitle(isLive && liveStreamingText.isEmpty ? "正在思考…" : "已思考（用时 \(duration) 秒）  ›", for: .normal)
+        thinking.setTitleColor(.secondaryLabel, for: .normal)
+        thinking.accessibilityLabel = isLive && liveStreamingText.isEmpty ? "正在思考" : "已思考，用时 \(duration) 秒"
+        thinking.isUserInteractionEnabled = false
+        content.addArrangedSubview(thinking)
+
+        if !storedContent.isEmpty {
+            let body = makeRichTextView(renderMessageBody(storedContent), inset: .zero)
+            content.addArrangedSubview(body)
+        }
+        return row
+    }
+
+    private func makeRichTextView(_ attributedText: NSAttributedString, inset: UIEdgeInsets) -> UITextView {
+        let textView = UITextView()
+        textView.attributedText = attributedText
+        textView.backgroundColor = .clear
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isScrollEnabled = false
+        textView.textContainerInset = inset
+        textView.textContainer.lineFragmentPadding = 0
+        textView.setContentHuggingPriority(.required, for: .vertical)
+        textView.setContentCompressionResistancePriority(.required, for: .vertical)
+        return textView
     }
 
     private func displayContent(_ stored: String) -> String {
@@ -856,6 +946,8 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     private func startConversationRequest() {
         guard sendingTask == nil, compressionTask == nil else { return }
         lastRequestFailed = false
+        liveStreamingText = ""
+        liveStreamingStartedAt = Date()
         updateNavigationActions()
         sendingTask = Task { [weak self] in
             guard let self else { return }
@@ -903,6 +995,8 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                             createdAt: Date().timeIntervalSince1970
                         ))
                         partialResponse = ""
+                        liveStreamingText = ""
+                        liveStreamingStartedAt = nil
                         self.lastRequestFailed = false
                         self.renderSavedMessages()
                         if UserDefaults.standard.bool(forKey: "chat.autoSpeak") {
@@ -921,6 +1015,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                         createdAt: Date().timeIntervalSince1970
                     ))
                     partialResponse = ""
+                    liveStreamingText = ""
                     self.renderSavedMessages()
 
                     for call in response.toolCalls {
@@ -958,6 +1053,8 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                 if !partialResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     try? AppDatabase.shared.append(MessageRecord(id: UUID().uuidString, conversationID: self.conversation.id, role: "assistant", content: partialResponse + "\n\n（已停止生成）", createdAt: Date().timeIntervalSince1970))
                 }
+                liveStreamingText = ""
+                liveStreamingStartedAt = nil
                 self.renderSavedMessages()
                 return
             } catch {
@@ -965,6 +1062,8 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                     try? AppDatabase.shared.append(MessageRecord(id: UUID().uuidString, conversationID: self.conversation.id, role: "assistant", content: partialResponse, createdAt: Date().timeIntervalSince1970))
                     partialResponse = ""
                 }
+                liveStreamingText = ""
+                liveStreamingStartedAt = nil
                 self.lastRequestFailed = true
                 self.renderSavedMessages()
                 self.updateNavigationActions()
@@ -1028,14 +1127,13 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     }
 
     private func appendToTranscript(_ text: String) {
-        transcriptView.text += text
-        scrollTranscriptToBottom()
+        liveStreamingText += text
+        renderSavedMessages()
     }
 
     private func scrollTranscriptToBottom() {
-        let length = transcriptView.attributedText?.length ?? 0
-        guard length > 0 else { return }
-        transcriptView.scrollRangeToVisible(NSRange(location: length - 1, length: 1))
+        let bottom = max(-transcriptScrollView.adjustedContentInset.top, transcriptScrollView.contentSize.height - transcriptScrollView.bounds.height + transcriptScrollView.adjustedContentInset.bottom)
+        transcriptScrollView.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
     }
 
     private func showError(_ message: String) {
