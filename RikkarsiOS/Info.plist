@@ -2,6 +2,21 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.lgh.RikkarsiOS.oauth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>rikkars-oauth</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于将语音识别为聊天输入。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于将语音识别为聊天输入。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

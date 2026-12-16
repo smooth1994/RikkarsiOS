@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import WCDBSwift
 
 
@@ -75,6 +76,18 @@ struct ConversationRecord: TableCodable {
     }
 }
 
+
+struct ConversationAssistantRecord: TableCodable {
+    var conversationID: String
+    var assistantID: String
+    enum CodingKeys: String, CodingTableKey {
+        typealias Root = ConversationAssistantRecord
+        case conversationID = "conversation_id"
+        case assistantID = "assistant_id"
+        static let objectRelationalMapping = TableBinding(CodingKeys.self)
+    }
+}
+
 struct MessageRecord: TableCodable {
     var id: String
     var conversationID: String
@@ -109,22 +122,166 @@ struct ConversationMetadataRecord: TableCodable {
     }
 }
 
+struct SkillRecord: TableCodable {
+    var id: String
+    var name: String
+    var descriptionText: String
+    var content: String
+    var scope: String
+    var scopeID: String
+    var isEnabled: Bool
+    var updatedAt: Double
+    enum CodingKeys: String, CodingTableKey {
+        typealias Root = SkillRecord
+        case id, name, content, scope
+        case descriptionText = "description_text"
+        case scopeID = "scope_id"
+        case isEnabled = "is_enabled"
+        case updatedAt = "updated_at"
+        static let objectRelationalMapping = TableBinding(CodingKeys.self)
+    }
+}
+
+struct MemoryRecord: TableCodable {
+    var id: String
+    var content: String
+    var scope: String
+    var scopeID: String
+    var createdAt: Double
+    var updatedAt: Double
+    var isArchived: Bool
+    enum CodingKeys: String, CodingTableKey {
+        typealias Root = MemoryRecord
+        case id, content, scope
+        case scopeID = "scope_id"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case isArchived = "is_archived"
+        static let objectRelationalMapping = TableBinding(CodingKeys.self)
+    }
+}
+
+struct WorkspaceRecord: TableCodable {
+    var id: String
+    var name: String
+    var bookmarkBase64: String
+    var createdAt: Double
+    enum CodingKeys: String, CodingTableKey {
+        typealias Root = WorkspaceRecord
+        case id, name
+        case bookmarkBase64 = "bookmark_base64"
+        case createdAt = "created_at"
+        static let objectRelationalMapping = TableBinding(CodingKeys.self)
+    }
+}
+
+struct MCPServerRecord: TableCodable {
+    var id: String
+    var name: String
+    var endpoint: String
+    var headersJSON: String
+    var enabled: Bool
+    var allowsAutomaticTools: Bool
+    var createdAt: Double
+    enum CodingKeys: String, CodingTableKey {
+        typealias Root = MCPServerRecord
+        case id, name, endpoint, enabled
+        case allowsAutomaticTools = "allows_automatic_tools"
+        case headersJSON = "headers_json"
+        case createdAt = "created_at"
+        static let objectRelationalMapping = TableBinding(CodingKeys.self)
+    }
+}
+
+struct MemoryTableTemplateRecord: TableCodable {
+    var id: String
+    var name: String
+    var descriptionText: String
+    var schemaJSON: String
+    var scope: String
+    var scopeID: String
+    var updatedAt: Double
+    enum CodingKeys: String, CodingTableKey {
+        typealias Root = MemoryTableTemplateRecord
+        case id, name, scope
+        case descriptionText = "description_text"
+        case schemaJSON = "schema_json"
+        case scopeID = "scope_id"
+        case updatedAt = "updated_at"
+        static let objectRelationalMapping = TableBinding(CodingKeys.self)
+    }
+}
+
+struct MemoryTableDocumentRecord: TableCodable {
+    var id: String
+    var templateID: String
+    var title: String
+    var payloadJSON: String
+    var scope: String
+    var scopeID: String
+    var createdAt: Double
+    var updatedAt: Double
+    var revision: Int
+    var isDeleted: Bool
+    enum CodingKeys: String, CodingTableKey {
+        typealias Root = MemoryTableDocumentRecord
+        case id, title, scope, revision
+        case templateID = "template_id"
+        case payloadJSON = "payload_json"
+        case scopeID = "scope_id"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case isDeleted = "is_deleted"
+        static let objectRelationalMapping = TableBinding(CodingKeys.self)
+    }
+}
+
+struct ConversationSummaryRecord: TableCodable {
+    var conversationID: String
+    var summary: String
+    var coveredThrough: Double
+    var updatedAt: Double
+    enum CodingKeys: String, CodingTableKey {
+        typealias Root = ConversationSummaryRecord
+        case conversationID = "conversation_id", summary
+        case coveredThrough = "covered_through"
+        case updatedAt = "updated_at"
+        static let objectRelationalMapping = TableBinding(CodingKeys.self)
+    }
+}
+
 final class AppDatabase {
     static let shared = AppDatabase()
     static let assistantsTable = "assistants"
     static let providersTable = "providers"
     static let conversationsTable = "conversations"
     static let messagesTable = "messages"
+    static let conversationAssistantsTable = "conversation_assistants"
     static let conversationMetadataTable = "conversation_metadata"
     static let providerRequestConfigurationTable = "provider_request_configuration"
+    static let skillsTable = "skills"
+    static let memoriesTable = "memories"
+    static let workspacesTable = "workspaces"
+    static let mcpServersTable = "mcp_servers"
+    static let memoryTableTemplatesTable = "memory_table_templates"
+    static let memoryTableDocumentsTable = "memory_table_documents"
+    static let conversationSummariesTable = "conversation_summaries"
 
     private let database: Database
     private let assistantTable: Table<AssistantRecord>
     private let providerTable: Table<ProviderRecord>
     private let conversationTable: Table<ConversationRecord>
+    private let conversationAssistantTable: Table<ConversationAssistantRecord>
     private let messageTable: Table<MessageRecord>
     private let conversationMetadataTable: Table<ConversationMetadataRecord>
     private let providerRequestConfigurationTable: Table<ProviderRequestConfigurationRecord>
+    private let skillTable: Table<SkillRecord>
+    private let memoryTable: Table<MemoryRecord>
+    private let workspaceTable: Table<WorkspaceRecord>
+    private let mcpServerTable: Table<MCPServerRecord>
+    private let memoryTableTemplateTable: Table<MemoryTableTemplateRecord>
+    private let memoryTableDocumentTable: Table<MemoryTableDocumentRecord>
+    private let conversationSummaryTable: Table<ConversationSummaryRecord>
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -133,20 +290,51 @@ final class AppDatabase {
         assistantTable = database.getTable(named: Self.assistantsTable, of: AssistantRecord.self)
         providerTable = database.getTable(named: Self.providersTable, of: ProviderRecord.self)
         conversationTable = database.getTable(named: Self.conversationsTable, of: ConversationRecord.self)
+        conversationAssistantTable = database.getTable(named: Self.conversationAssistantsTable, of: ConversationAssistantRecord.self)
         messageTable = database.getTable(named: Self.messagesTable, of: MessageRecord.self)
         conversationMetadataTable = database.getTable(named: Self.conversationMetadataTable, of: ConversationMetadataRecord.self)
         providerRequestConfigurationTable = database.getTable(named: Self.providerRequestConfigurationTable, of: ProviderRequestConfigurationRecord.self)
+        skillTable = database.getTable(named: Self.skillsTable, of: SkillRecord.self)
+        memoryTable = database.getTable(named: Self.memoriesTable, of: MemoryRecord.self)
+        workspaceTable = database.getTable(named: Self.workspacesTable, of: WorkspaceRecord.self)
+        mcpServerTable = database.getTable(named: Self.mcpServersTable, of: MCPServerRecord.self)
+        memoryTableTemplateTable = database.getTable(named: Self.memoryTableTemplatesTable, of: MemoryTableTemplateRecord.self)
+        memoryTableDocumentTable = database.getTable(named: Self.memoryTableDocumentsTable, of: MemoryTableDocumentRecord.self)
+        conversationSummaryTable = database.getTable(named: Self.conversationSummariesTable, of: ConversationSummaryRecord.self)
         do {
             try database.create(table: Self.assistantsTable, of: AssistantRecord.self)
             try database.create(table: Self.providersTable, of: ProviderRecord.self)
             try database.create(table: Self.conversationsTable, of: ConversationRecord.self)
             try database.create(table: Self.messagesTable, of: MessageRecord.self)
+            try database.create(table: Self.conversationAssistantsTable, of: ConversationAssistantRecord.self)
             try database.create(table: Self.conversationMetadataTable, of: ConversationMetadataRecord.self)
             try database.create(table: Self.providerRequestConfigurationTable, of: ProviderRequestConfigurationRecord.self)
+            try database.create(table: Self.skillsTable, of: SkillRecord.self)
+            try database.create(table: Self.memoriesTable, of: MemoryRecord.self)
+            try database.create(table: Self.workspacesTable, of: WorkspaceRecord.self)
+            try database.create(table: Self.mcpServersTable, of: MCPServerRecord.self)
+            try database.create(table: Self.memoryTableTemplatesTable, of: MemoryTableTemplateRecord.self)
+            try database.create(table: Self.memoryTableDocumentsTable, of: MemoryTableDocumentRecord.self)
+            try database.create(table: Self.conversationSummariesTable, of: ConversationSummaryRecord.self)
         } catch {
             NSLog("Database schema initialization failed: %@", String(describing: error))
         }
     }
+
+#if DEBUG
+    func resetAndSeedForChatUITest() throws {
+        for conversation in try conversations() { try deleteConversation(id: conversation.id) }
+        for assistant in try assistants() { try deleteAssistant(id: assistant.id) }
+        for provider in try providers() { try deleteProvider(id: provider.id) }
+        try save(ProviderRecord(
+            id: "ui-test-provider",
+            name: "UI Test Provider",
+            baseURL: "https://example.invalid/v1",
+            model: "ui-test-model",
+            createdAt: Date().timeIntervalSince1970
+        ))
+    }
+#endif
 
     func assistants() throws -> [AssistantRecord] { try assistantTable.getObjects() }
 
@@ -158,7 +346,24 @@ final class AppDatabase {
     }
 
     func deleteAssistant(id: String) throws {
-        try assistantTable.delete(where: AssistantRecord.CodingKeys.id == id)
+        try database.run(transaction: { _ in
+            try self.assistantTable.delete(where: AssistantRecord.CodingKeys.id == id)
+        })
+    }
+
+    func assistantIsInUse(id: String) throws -> Bool {
+        try conversationAssistantTable.getObjects().contains { $0.assistantID == id }
+    }
+
+    func assistantID(forConversation id: String) throws -> String? {
+        try conversationAssistantTable.getObjects().first { $0.conversationID == id }?.assistantID
+    }
+
+    func link(_ conversationID: String, toAssistant assistantID: String) throws {
+        try database.run(transaction: { _ in
+            try self.conversationAssistantTable.delete(where: ConversationAssistantRecord.CodingKeys.conversationID == conversationID)
+            try self.conversationAssistantTable.insert([ConversationAssistantRecord(conversationID: conversationID, assistantID: assistantID)])
+        })
     }
 
     func providers() throws -> [ProviderRecord] {
@@ -196,10 +401,29 @@ final class AppDatabase {
         try conversations().contains { $0.providerID == providerID }
     }
 
-    func save(_ conversation: ConversationRecord) throws {
+    func save(_ conversation: ConversationRecord, assistantID: String? = nil) throws {
         try database.run(transaction: { _ in
             try self.conversationTable.delete(where: ConversationRecord.CodingKeys.id == conversation.id)
             try self.conversationTable.insert([conversation])
+            if let assistantID {
+                try self.conversationAssistantTable.delete(where: ConversationAssistantRecord.CodingKeys.conversationID == conversation.id)
+                try self.conversationAssistantTable.insert([ConversationAssistantRecord(conversationID: conversation.id, assistantID: assistantID)])
+            }
+        })
+    }
+
+    /// Saves the conversation metadata and its first message as one unit. This is
+    /// used by chat so a failed database write cannot leave a titled, empty thread.
+    func save(_ conversation: ConversationRecord, appending message: MessageRecord, assistantID: String? = nil) throws {
+        guard message.conversationID == conversation.id else { throw DatabaseError.messageConversationMismatch }
+        try database.run(transaction: { _ in
+            try self.conversationTable.delete(where: ConversationRecord.CodingKeys.id == conversation.id)
+            try self.conversationTable.insert([conversation])
+            if let assistantID {
+                try self.conversationAssistantTable.delete(where: ConversationAssistantRecord.CodingKeys.conversationID == conversation.id)
+                try self.conversationAssistantTable.insert([ConversationAssistantRecord(conversationID: conversation.id, assistantID: assistantID)])
+            }
+            try self.messageTable.insert([message])
         })
     }
 
@@ -207,8 +431,37 @@ final class AppDatabase {
         try database.run(transaction: { _ in
             try self.messageTable.delete(where: MessageRecord.CodingKeys.conversationID == id)
             try self.conversationMetadataTable.delete(where: ConversationMetadataRecord.CodingKeys.conversationID == id)
+            try self.conversationSummaryTable.delete(where: ConversationSummaryRecord.CodingKeys.conversationID == id)
+            try self.conversationAssistantTable.delete(where: ConversationAssistantRecord.CodingKeys.conversationID == id)
             try self.conversationTable.delete(where: ConversationRecord.CodingKeys.id == id)
         })
+    }
+
+    func createConversationBranch(from conversationID: String, through messageID: String) throws -> (ConversationRecord, String?) {
+        guard let source = try conversationTable.getObjects().first(where: { $0.id == conversationID }) else {
+            throw DatabaseError.conversationNotFound
+        }
+        let sourceMessages = try messages(for: conversationID)
+        guard let endIndex = sourceMessages.firstIndex(where: { $0.id == messageID && $0.role == "user" }) else {
+            throw DatabaseError.branchPointNotFound
+        }
+        let branchID = UUID().uuidString
+        let branch = ConversationRecord(id: branchID, title: "\(source.title)（分支）", providerID: source.providerID, createdAt: Date().timeIntervalSince1970)
+        let prefix = sourceMessages[...endIndex].map { message in
+            MessageRecord(id: UUID().uuidString, conversationID: branchID, role: message.role, content: message.content, createdAt: message.createdAt)
+        }
+        let assistantID = try assistantID(forConversation: conversationID)
+        let sourceMetadata = try conversationMetadataTable.getObjects().first { $0.conversationID == conversationID }
+        let branchMetadata = ConversationMetadataRecord(conversationID: branchID, isArchived: false, folderName: sourceMetadata?.folderName)
+        try database.run(transaction: { _ in
+            try self.conversationTable.insert([branch])
+            try self.messageTable.insert(prefix)
+            if let assistantID {
+                try self.conversationAssistantTable.insert([ConversationAssistantRecord(conversationID: branchID, assistantID: assistantID)])
+            }
+            if sourceMetadata != nil { try self.conversationMetadataTable.insert([branchMetadata]) }
+        })
+        return (branch, assistantID)
     }
 
     func conversations() throws -> [ConversationRecord] {
@@ -232,11 +485,245 @@ final class AppDatabase {
         })
     }
 
+    func setFolder(_ folderName: String?, conversationID: String) throws {
+        let current = try conversationMetadataTable.getObjects().first { $0.conversationID == conversationID }
+        let updated = ConversationMetadataRecord(conversationID: conversationID, isArchived: current?.isArchived ?? false, folderName: folderName)
+        try database.run(transaction: { _ in
+            try self.conversationMetadataTable.delete(where: ConversationMetadataRecord.CodingKeys.conversationID == conversationID)
+            try self.conversationMetadataTable.insert([updated])
+        })
+    }
+
+    func folderNames() throws -> [String] {
+        Array(Set(try conversationMetadataTable.getObjects().compactMap(\.folderName))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    func renameFolder(_ oldName: String, to newName: String) throws {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw DatabaseError.invalidFolderName }
+        let records = try conversationMetadataTable.getObjects().filter { $0.folderName == oldName }
+        try database.run(transaction: { _ in
+            for record in records {
+                try self.conversationMetadataTable.delete(where: ConversationMetadataRecord.CodingKeys.conversationID == record.conversationID)
+                try self.conversationMetadataTable.insert([ConversationMetadataRecord(conversationID: record.conversationID, isArchived: record.isArchived, folderName: name)])
+            }
+        })
+    }
+
+    func deleteFolder(_ name: String) throws {
+        let records = try conversationMetadataTable.getObjects().filter { $0.folderName == name }
+        try database.run(transaction: { _ in
+            for record in records {
+                try self.conversationMetadataTable.delete(where: ConversationMetadataRecord.CodingKeys.conversationID == record.conversationID)
+                try self.conversationMetadataTable.insert([ConversationMetadataRecord(conversationID: record.conversationID, isArchived: record.isArchived, folderName: nil)])
+            }
+        })
+    }
+
     func append(_ message: MessageRecord) throws {
         try messageTable.insert([message])
     }
 
     func messages(for conversationID: String) throws -> [MessageRecord] {
         try messageTable.getObjects().filter { $0.conversationID == conversationID }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    func skills(scope: String? = nil, scopeID: String? = nil) throws -> [SkillRecord] {
+        try skillTable.getObjects().filter { (scope == nil || $0.scope == scope) && (scopeID == nil || $0.scopeID == scopeID) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func save(_ skill: SkillRecord) throws {
+        try database.run(transaction: { _ in
+            try self.skillTable.delete(where: SkillRecord.CodingKeys.id == skill.id)
+            try self.skillTable.insert([skill])
+        })
+    }
+
+    func deleteSkill(id: String) throws { try skillTable.delete(where: SkillRecord.CodingKeys.id == id) }
+
+    func memories(scope: String? = nil, scopeID: String? = nil, includeArchived: Bool = false) throws -> [MemoryRecord] {
+        try memoryTable.getObjects().filter {
+            (scope == nil || $0.scope == scope) && (scopeID == nil || $0.scopeID == scopeID) && (includeArchived || !$0.isArchived)
+        }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func save(_ memory: MemoryRecord) throws {
+        try database.run(transaction: { _ in
+            try self.memoryTable.delete(where: MemoryRecord.CodingKeys.id == memory.id)
+            try self.memoryTable.insert([memory])
+        })
+    }
+
+    func deleteMemory(id: String) throws { try memoryTable.delete(where: MemoryRecord.CodingKeys.id == id) }
+
+    func memoryTableTemplates(includeAssistant: String? = nil) throws -> [MemoryTableTemplateRecord] {
+        try memoryTableTemplateTable.getObjects().filter { $0.scope == "global" || ($0.scope == "assistant" && $0.scopeID == (includeAssistant ?? "")) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func save(_ template: MemoryTableTemplateRecord) throws {
+        guard let schema = try? JSONSerialization.jsonObject(with: Data(template.schemaJSON.utf8)) as? [String: Any],
+              schema["type"] as? String == "object",
+              Self.isValidSchemaNode(schema) else { throw DatabaseError.invalidMemoryTableSchema }
+        try database.run(transaction: { _ in
+            try self.memoryTableTemplateTable.delete(where: MemoryTableTemplateRecord.CodingKeys.id == template.id)
+            try self.memoryTableTemplateTable.insert([template])
+        })
+    }
+
+    func deleteMemoryTableTemplate(id: String) throws {
+        try database.run(transaction: { _ in
+            try self.memoryTableDocumentTable.delete(where: MemoryTableDocumentRecord.CodingKeys.templateID == id)
+            try self.memoryTableTemplateTable.delete(where: MemoryTableTemplateRecord.CodingKeys.id == id)
+        })
+    }
+
+    func memoryTableDocuments(templateID: String? = nil, includeDeleted: Bool = false) throws -> [MemoryTableDocumentRecord] {
+        try memoryTableDocumentTable.getObjects().filter { (templateID == nil || $0.templateID == templateID) && (includeDeleted || !$0.isDeleted) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func memoryTableDocument(id: String, includeDeleted: Bool = false) throws -> MemoryTableDocumentRecord? {
+        try memoryTableDocumentTable.getObjects().first { $0.id == id && (includeDeleted || !$0.isDeleted) }
+    }
+
+    func save(_ document: MemoryTableDocumentRecord, expectedRevision: Int? = nil) throws {
+        guard let template = try memoryTableTemplateTable.getObjects().first(where: { $0.id == document.templateID }) else { throw DatabaseError.memoryTableTemplateNotFound }
+        guard let payload = try? JSONSerialization.jsonObject(with: Data(document.payloadJSON.utf8)) as? [String: Any],
+              let schema = try? JSONSerialization.jsonObject(with: Data(template.schemaJSON.utf8)) as? [String: Any],
+              Self.memoryTablePayload(payload, conformsTo: schema, depth: 0) else { throw DatabaseError.invalidMemoryTablePayload }
+        let previous = try memoryTableDocument(id: document.id, includeDeleted: true)
+        if let expectedRevision {
+            guard let previous, previous.revision == expectedRevision else { throw DatabaseError.memoryTableRevisionConflict }
+        }
+        var saved = document
+        saved.revision = (previous?.revision ?? 0) + 1
+        saved.createdAt = previous?.createdAt ?? document.createdAt
+        try database.run(transaction: { _ in
+            try self.memoryTableDocumentTable.delete(where: MemoryTableDocumentRecord.CodingKeys.id == document.id)
+            try self.memoryTableDocumentTable.insert([saved])
+        })
+    }
+
+    func setMemoryTableDocumentDeleted(_ deleted: Bool, id: String) throws {
+        guard var item = try memoryTableDocument(id: id, includeDeleted: true) else { throw DatabaseError.memoryTableDocumentNotFound }
+        item.isDeleted = deleted
+        item.updatedAt = Date().timeIntervalSince1970
+        try save(item, expectedRevision: item.revision)
+    }
+
+    func conversationSummary(id: String) throws -> ConversationSummaryRecord? {
+        try conversationSummaryTable.getObjects().first { $0.conversationID == id }
+    }
+
+    func save(_ summary: ConversationSummaryRecord) throws {
+        try database.run(transaction: { _ in
+            try self.conversationSummaryTable.delete(where: ConversationSummaryRecord.CodingKeys.conversationID == summary.conversationID)
+            try self.conversationSummaryTable.insert([summary])
+        })
+    }
+
+    private static func isValidSchemaNode(_ schema: [String: Any]) -> Bool {
+        guard let type = schema["type"] as? String,
+              ["object", "array", "string", "number", "integer", "boolean"].contains(type) else { return false }
+        if let properties = schema["properties"] as? [String: Any] {
+            for value in properties.values {
+                guard let property = value as? [String: Any],
+                      isValidSchemaNode(property) else { return false }
+            }
+        }
+        if type == "array", let items = schema["items"] as? [String: Any], !isValidSchemaNode(items) { return false }
+        if let required = schema["required"] as? [Any], !required.allSatisfy({ $0 is String }) { return false }
+        if schema["required"] != nil && !(schema["required"] is [Any]) { return false }
+        if schema["properties"] != nil && !(schema["properties"] is [String: Any]) { return false }
+        if schema["additionalProperties"] != nil && !(schema["additionalProperties"] is Bool) { return false }
+        return true
+    }
+
+    private static func memoryTablePayload(_ payload: Any, conformsTo schema: [String: Any], depth: Int) -> Bool {
+        guard depth < 16 else { return false }
+        if let allowed = schema["enum"] as? [Any], !allowed.contains(where: { String(describing: $0) == String(describing: payload) }) { return false }
+        guard let type = schema["type"] as? String else { return false }
+        switch type {
+        case "object":
+            guard let object = payload as? [String: Any] else { return false }
+            let required = schema["required"] as? [String] ?? []
+            guard required.allSatisfy({ object[$0] != nil }) else { return false }
+            let properties = schema["properties"] as? [String: Any] ?? [:]
+            if schema["additionalProperties"] as? Bool == false,
+               object.keys.contains(where: { properties[$0] == nil }) { return false }
+            for (key, value) in object {
+                guard let propertySchema = properties[key] as? [String: Any] else { continue }
+                if !memoryTableValue(value, conformsTo: propertySchema, depth: depth + 1) { return false }
+            }
+            return true
+        case "array":
+            guard let values = payload as? [Any] else { return false }
+            guard let itemSchema = schema["items"] as? [String: Any] else { return true }
+            return values.allSatisfy { memoryTableValue($0, conformsTo: itemSchema, depth: depth + 1) }
+        case "string": return payload is String
+        case "number":
+            guard let number = payload as? NSNumber else { return false }
+            return CFGetTypeID(number) != CFBooleanGetTypeID()
+        case "integer":
+            guard let number = payload as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return false }
+            return number.doubleValue.rounded(.towardZero) == number.doubleValue
+        case "boolean":
+            guard let number = payload as? NSNumber else { return false }
+            return CFGetTypeID(number) == CFBooleanGetTypeID()
+        default: return false
+        }
+    }
+
+    private static func memoryTableValue(_ value: Any, conformsTo schema: [String: Any], depth: Int) -> Bool {
+        memoryTablePayload(value, conformsTo: schema, depth: depth)
+    }
+
+    func workspaces() throws -> [WorkspaceRecord] { try workspaceTable.getObjects().sorted { $0.createdAt < $1.createdAt } }
+
+    func save(_ workspace: WorkspaceRecord) throws {
+        try database.run(transaction: { _ in
+            try self.workspaceTable.delete(where: WorkspaceRecord.CodingKeys.id == workspace.id)
+            try self.workspaceTable.insert([workspace])
+        })
+    }
+
+    func deleteWorkspace(id: String) throws { try workspaceTable.delete(where: WorkspaceRecord.CodingKeys.id == id) }
+
+    func mcpServers() throws -> [MCPServerRecord] { try mcpServerTable.getObjects().sorted { $0.createdAt < $1.createdAt } }
+
+    func save(_ server: MCPServerRecord) throws {
+        try database.run(transaction: { _ in
+            try self.mcpServerTable.delete(where: MCPServerRecord.CodingKeys.id == server.id)
+            try self.mcpServerTable.insert([server])
+        })
+    }
+
+    func deleteMCPServer(id: String) throws { try mcpServerTable.delete(where: MCPServerRecord.CodingKeys.id == id) }
+}
+
+enum DatabaseError: LocalizedError {
+    case conversationNotFound
+    case branchPointNotFound
+    case invalidFolderName
+    case messageConversationMismatch
+    case invalidMemoryTableSchema
+    case invalidMemoryTablePayload
+    case memoryTableRevisionConflict
+    case memoryTableTemplateNotFound
+    case memoryTableDocumentNotFound
+    var errorDescription: String? {
+        switch self {
+        case .conversationNotFound: return "找不到要分支的会话。"
+        case .branchPointNotFound: return "找不到可用的用户消息作为分支起点。"
+        case .invalidFolderName: return "文件夹名称不能为空。"
+        case .messageConversationMismatch: return "消息与会话标识不匹配。"
+        case .invalidMemoryTableSchema: return "结构化记忆模板必须是有效的 JSON 对象。"
+        case .invalidMemoryTablePayload: return "结构化记忆内容必须是有效的 JSON 对象。"
+        case .memoryTableRevisionConflict: return "结构化记忆已在其他位置更新，请重新读取后再修改。"
+        case .memoryTableTemplateNotFound: return "找不到结构化记忆模板。"
+        case .memoryTableDocumentNotFound: return "找不到结构化记忆文档。"
+        }
     }
 }

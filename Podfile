@@ -7,13 +7,11 @@ use_frameworks! :linkage => :static
 target 'RikkarsiOS' do
   pod 'SnapKit', '~> 5.7'
   pod 'WCDB.swift', '~> 2.1'
-  
-  
-  
-  
-  
-  
-  
+  pod 'IQKeyboardManagerSwift', '~> 8.0'
+
+  target 'RikkarsiOSTests' do
+    inherit! :search_paths
+  end
 end
 
 post_install do |installer|

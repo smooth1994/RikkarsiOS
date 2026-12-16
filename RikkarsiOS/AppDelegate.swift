@@ -6,6 +6,7 @@
 //
 
 import UIKit
+import IQKeyboardManagerSwift
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -13,7 +14,17 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        IQKeyboardManager.shared.isEnabled = true
+        IQKeyboardManager.shared.keyboardDistance = 12
+        IQKeyboardManager.shared.enableAutoToolbar = true
+        if !IQKeyboardManager.shared.disabledDistanceHandlingClasses.contains(where: { $0 == ChatViewController.self }) {
+            IQKeyboardManager.shared.disabledDistanceHandlingClasses.append(ChatViewController.self)
+        }
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-chat") {
+            try? AppDatabase.shared.resetAndSeedForChatUITest()
+        }
+#endif
         return true
     }
 

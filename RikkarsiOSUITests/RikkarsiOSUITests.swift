@@ -31,7 +31,46 @@ final class RikkarsiOSUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["对话"].exists)
         XCTAssertTrue(app.tabBars.buttons["会话"].exists)
         XCTAssertTrue(app.tabBars.buttons["助手"].exists)
+        XCTAssertTrue(app.tabBars.buttons["扩展"].exists)
         XCTAssertTrue(app.tabBars.buttons["设置"].exists)
+    }
+
+    @MainActor
+    func testChatComposerStaysAboveKeyboardAndPersistsFailedRequest() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat"]
+        app.launch()
+
+        let newConversation = app.navigationBars.buttons["home.newConversation"]
+        XCTAssertTrue(newConversation.waitForExistence(timeout: 5))
+        newConversation.tap()
+
+        let composer = app.textViews["chat.composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(composer.frame.maxY, keyboard.frame.minY + 2)
+        composer.typeText("session smoke test")
+
+        let send = app.buttons["chat.send"]
+        XCTAssertTrue(send.isHittable)
+        send.tap()
+
+        let failureAlert = app.alerts["请求未完成"]
+        XCTAssertTrue(failureAlert.waitForExistence(timeout: 25))
+        let transcript = app.textViews["chat.transcript"]
+        let displayedText = transcript.value as? String ?? transcript.label
+        XCTAssertTrue(displayedText.contains("session smoke test"))
+        let retry = failureAlert.buttons["chat.retryFromAlert"].firstMatch
+        XCTAssertTrue(retry.exists)
+        retry.tap()
+
+        let retryFailureAlert = app.alerts["请求未完成"]
+        XCTAssertTrue(retryFailureAlert.waitForExistence(timeout: 25))
+        let retriedTranscript = app.textViews["chat.transcript"].value as? String ?? ""
+        XCTAssertTrue(retriedTranscript.contains("session smoke test"))
+        retryFailureAlert.buttons["好"].firstMatch.tap()
     }
 
     @MainActor
