@@ -184,8 +184,12 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         let provider = providers[indexPath.row]
         content.text = provider.name
         let tags = UserDefaults.standard.stringArray(forKey: "providerTags.\(provider.id)") ?? []
-        content.secondaryText = "\(provider.model)  ·  \(provider.baseURL)" + (tags.isEmpty ? "" : "\n🏷 " + tags.joined(separator: " · "))
+        var details = [provider.model, provider.baseURL]
+        if !tags.isEmpty { details.append("🏷 " + tags.joined(separator: " · ")) }
+        content.secondaryText = details.joined(separator: "\n")
         content.secondaryTextProperties.color = .secondaryLabel
+        content.secondaryTextProperties.numberOfLines = 0
+        content.secondaryTextProperties.lineBreakMode = .byCharWrapping
         cell.contentConfiguration = content
         cell.accessoryType = .disclosureIndicator
         return cell
@@ -359,7 +363,7 @@ private final class ProviderEditorViewController: UIViewController {
             Self.label("标签（逗号分隔）"), tagsField,
             Self.label("API Key（保存在钥匙串）"), keyField,
             Self.label("自定义请求 Headers（JSON 对象）"), headersView,
-            Self.label("自定义请求 Body（JSON 对象）"), bodyView
+            Self.label("自定义请求 Body（JSON 对象，model 以模型 ID 设置为准）"), bodyView
         ])
         stack.axis = .vertical
         stack.spacing = 10

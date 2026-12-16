@@ -100,7 +100,14 @@ struct StoredChatPayload: Codable {
     }
 }
 
+@MainActor
 struct OpenAICompatibleClient {
+    private let session: URLSession
+
+    init(session: URLSession = .shared) {
+        self.session = session
+    }
+
     enum ClientError: LocalizedError {
         case invalidURL
         case httpStatus(Int, String)
@@ -143,14 +150,16 @@ struct OpenAICompatibleClient {
         return ChatTurn(role: message.role, content: StoredChatPayload.decode(message.content)?.requestContent ?? message.content)
     }
 
-    func stream(
+    func makeRequest(
         provider: ProviderRecord,
         turns: [ChatTurn],
         assistant: AssistantRecord? = nil,
         additionalSystemContext: String? = nil,
-        tools: [AgentToolDefinition] = [],
-        onDelta: (String) -> Void
-    ) async throws -> ChatCompletionResult {
+        tools: [AgentToolDefinition] = []
+    ) throws -> URLRequest {
+        // A conversation can stay open while its Provider is edited in Settings.
+        let provider = try AppDatabase.shared.provider(id: provider.id) ?? provider
+        let configuration = try AppDatabase.shared.requestConfiguration(providerID: provider.id)
         guard let baseURL = URL(string: provider.baseURL),
               var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw ClientError.invalidURL
@@ -164,7 +173,7 @@ struct OpenAICompatibleClient {
         request.timeoutInterval = 18
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        if let configuration = try AppDatabase.shared.requestConfiguration(providerID: provider.id),
+        if let configuration,
            let data = configuration.headersJSON.data(using: .utf8),
            let headers = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
             for (name, value) in headers {
@@ -181,17 +190,30 @@ struct OpenAICompatibleClient {
             "messages": requestTurns(turns, assistant: assistant, additionalSystemContext: additionalSystemContext).map(\.requestObject)
         ]
         if !tools.isEmpty { body["tools"] = tools.map(\.requestObject); body["tool_choice"] = "auto" }
-        if let configuration = try AppDatabase.shared.requestConfiguration(providerID: provider.id),
+        if let configuration,
            let data = configuration.bodyJSON.data(using: .utf8),
            let customBody = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
             body.merge(customBody) { _, customValue in customValue }
         }
         if let temperature = assistant?.temperature { body["temperature"] = temperature }
         if let topP = assistant?.topP { body["top_p"] = topP }
+        // The model selected in Settings takes precedence over custom request parameters.
+        body["model"] = provider.model
         body["stream"] = true
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
 
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+    func stream(
+        provider: ProviderRecord,
+        turns: [ChatTurn],
+        assistant: AssistantRecord? = nil,
+        additionalSystemContext: String? = nil,
+        tools: [AgentToolDefinition] = [],
+        onDelta: (String) -> Void
+    ) async throws -> ChatCompletionResult {
+        let request = try makeRequest(provider: provider, turns: turns, assistant: assistant, additionalSystemContext: additionalSystemContext, tools: tools)
+        let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw ClientError.invalidStream }
         guard (200..<300).contains(http.statusCode) else {
             var detail = ""

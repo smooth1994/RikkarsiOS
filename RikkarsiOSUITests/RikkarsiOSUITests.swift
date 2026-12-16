@@ -71,6 +71,21 @@ final class RikkarsiOSUITests: XCTestCase {
         let retriedTranscript = app.textViews["chat.transcript"].value as? String ?? ""
         XCTAssertTrue(retriedTranscript.contains("session smoke test"))
         retryFailureAlert.buttons["好"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["正在思考"].exists)
+    }
+
+    @MainActor
+    func testProviderListShowsModelAndAddressOnSeparateLines() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat"]
+        app.launch()
+        app.tabBars.buttons["设置"].tap()
+        XCTAssertTrue(app.staticTexts["UI Test Provider"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["ui-test-model\nhttps://example.invalid/v1"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Provider model and API on separate lines"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 
     @MainActor

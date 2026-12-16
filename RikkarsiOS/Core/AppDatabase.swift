@@ -370,6 +370,10 @@ final class AppDatabase {
         try providerTable.getObjects()
     }
 
+    func provider(id: String) throws -> ProviderRecord? {
+        try providerTable.getObject(where: ProviderRecord.CodingKeys.id == id)
+    }
+
     func save(_ provider: ProviderRecord) throws {
         try database.run(transaction: { _ in
             try self.providerTable.delete(where: ProviderRecord.CodingKeys.id == provider.id)
