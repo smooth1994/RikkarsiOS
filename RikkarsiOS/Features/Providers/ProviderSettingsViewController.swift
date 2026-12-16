@@ -6,24 +6,48 @@ import Vision
 
 @MainActor
 final class ProviderSettingsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate {
-    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let tableView = UITableView(frame: .zero, style: .plain)
     private var providers: [ProviderRecord] = []
+    private var all: [ProviderRecord] = []
+    private let tagRow = UI.stack(axis:.horizontal)
+    private var selectedTag: String?
+    private lazy var search = UI.search("搜索提供商", target:self, action:#selector(filter))
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
-        navigationItem.title = "Provider"
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            barButtonSystemItem: .add,
-            target: self,
-            action: #selector(addProvider)
-        )
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "导入/导出", style: .plain, target: self, action: #selector(showTransferMenu))
+        view.backgroundColor = Ink.surfaceContainer
+        navigationItem.title = "提供商"
+        let add = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(addProvider))
+        add.accessibilityIdentifier = "providers.add"
+        let transfer = UIBarButtonItem(image:UI.icon("square.and.arrow.down"),style:.plain,target:self,action:#selector(showTransferMenu))
+        transfer.accessibilityLabel = "导入和导出"
+        let reorder = UIBarButtonItem(image:UI.icon("arrow.up.arrow.down"),primaryAction:UIAction { [weak self] _ in
+            guard let self else { return }
+            self.search.text = ""
+            self.selectedTag = nil
+            self.reloadProviders()
+            self.tableView.setEditing(!self.tableView.isEditing,animated:true)
+            self.search.isEnabled = !self.tableView.isEditing
+            self.tagRow.isUserInteractionEnabled = !self.tableView.isEditing
+        })
+        reorder.accessibilityLabel = "排序"
+        navigationItem.rightBarButtonItems = [add, transfer, reorder]
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "ProviderCell")
-        view.addSubview(tableView)
-        tableView.snp.makeConstraints { $0.edges.equalTo(view.safeAreaLayoutGuide) }
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier:"ProviderCell")
+        tableView.separatorStyle = .none
+        tableView.backgroundColor = .clear
+        tableView.keyboardDismissMode = .onDrag
+        tableView.rowHeight = UITableView.automaticDimension
+        let manage = UI.pill("管理",symbol:"tag") { [weak self] in self?.manageTags() }
+        let filters = UI.stack([UI.horizontalScroll(tagRow),manage],axis:.horizontal)
+        let layout = UI.stack([search,filters,tableView])
+        view.addSubview(layout)
+        layout.snp.makeConstraints {
+            $0.top.equalTo(view.safeAreaLayoutGuide).offset(12)
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide).inset(16)
+            $0.bottom.equalTo(view.safeAreaLayoutGuide)
+        }
         reloadProviders()
     }
 
@@ -32,15 +56,71 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         reloadProviders()
     }
 
+    private var tags: [String] { Set(all.flatMap { ChatPreferences.strings("providerTags." + $0.id) }).sorted() }
+
     private func reloadProviders() {
         do {
-            providers = try AppDatabase.shared.providers().sorted {
-                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            all = try ChatPreferences.providers(enabledOnly:false)
+            if let selectedTag, !tags.contains(selectedTag) { self.selectedTag = nil }
+            tagRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            for name in [""] + tags {
+                let active = name == (selectedTag ?? "")
+                tagRow.addArrangedSubview(UI.pill(name.isEmpty ? "全部" : name,symbol:active ? "checkmark" : nil,selected:active) { [weak self] in
+                    self?.selectedTag = name.isEmpty ? nil : name
+                    self?.reloadProviders()
+                })
             }
-        } catch {
-            showError("读取 Provider 失败：\(error.localizedDescription)")
+            filter()
+        } catch { showError(error.localizedDescription) }
+    }
+
+    @objc private func filter() {
+        let query = search.text ?? ""
+        providers = all.filter { item in
+            let matches = query.isEmpty || (item.name + " " + item.model + " " + item.baseURL).localizedCaseInsensitiveContains(query)
+            return matches && (selectedTag.map { ChatPreferences.strings("providerTags." + item.id).contains($0) } ?? true)
+        }
+        tableView.backgroundView = nil
+        if providers.isEmpty {
+            let empty = UIButton(type:.system)
+            empty.setTitle(all.isEmpty ? "＋ 添加提供商" : "未找到提供商",for:.normal)
+            empty.isEnabled = all.isEmpty
+            empty.addTarget(self,action:#selector(addProvider),for:.touchUpInside)
+            tableView.backgroundView = empty
         }
         tableView.reloadData()
+    }
+
+    private func manageTags() {
+        guard !tags.isEmpty else { notice("暂无标签","在提供商配置中可添加标签。"); return }
+        choose("提供商标签",options:tags.map { tag in (tag,{ [weak self] in
+            self?.choose(tag,options:[
+                ("重命名",{ self?.ask("重命名标签",value:tag) { text in if !text.isEmpty { self?.replaceTag(tag,with:text) } } }),
+                ("删除",{ self?.confirm("删除标签“\(tag)”？") { self?.replaceTag(tag,with:nil) } })
+            ])
+        }) })
+    }
+
+    private func replaceTag(_ old:String,with new:String?) {
+        for provider in all {
+            let key = "providerTags." + provider.id
+            var names = Set(ChatPreferences.strings(key))
+            guard names.remove(old) != nil else { continue }
+            if let new { names.insert(new) }
+            UserDefaults.standard.set(names.sorted(),forKey:key)
+        }
+        if selectedTag == old { selectedTag = new }
+        reloadProviders()
+    }
+
+    func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool { providers.count == all.count }
+    func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle { .none }
+    func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
+        guard providers.count == all.count else { return }
+        let moved = providers.remove(at: sourceIndexPath.row)
+        providers.insert(moved, at: destinationIndexPath.row)
+        all = providers
+        UserDefaults.standard.set(providers.map(\.id),forKey:"providers.order")
     }
 
     @objc private func addProvider() {
@@ -48,28 +128,34 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
     }
 
     @objc private func showTransferMenu() {
-        let menu = UIAlertController(title: "Provider 配置", message: "导出文件不包含 API Key。", preferredStyle: .actionSheet)
+        let menu = UIAlertController(title: "导入与导出", message: "导出文件不含密钥和自定义请求头、请求体。", preferredStyle: .actionSheet)
         menu.addAction(UIAlertAction(title: "浏览已收藏模型", style: .default) { [weak self] _ in
             self?.navigationController?.pushViewController(FavoriteModelsViewController(), animated: true)
         })
         menu.addAction(UIAlertAction(title: "导出配置", style: .default) { [weak self] _ in self?.exportProviders() })
+        menu.addAction(UIAlertAction(title: "扫描二维码",style:.default) { [weak self] _ in self?.scanCode() })
+        menu.addAction(UIAlertAction(title: "从相册选择",style:.default) { [weak self] _ in self?.chooseCode() })
+        menu.addAction(UIAlertAction(title: "从剪贴板粘贴",style:.default) { [weak self] _ in
+            guard let text = UIPasteboard.general.string else { self?.notice("剪贴板中没有提供商配置"); return }
+            self?.reviewImport(Data(text.utf8))
+        })
         menu.addAction(UIAlertAction(title: "导入 JSON", style: .default) { [weak self] _ in self?.importProviders() })
         menu.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = menu.popoverPresentationController { popover.barButtonItem = navigationItem.leftBarButtonItem }
+        if let popover = menu.popoverPresentationController { popover.barButtonItem = navigationItem.rightBarButtonItems?[1] }
         present(menu, animated: true)
     }
 
     private func exportProviders() {
         do {
             let items = try AppDatabase.shared.providers().map { provider in
-                ProviderTransferItem(provider: provider, requestConfiguration: try AppDatabase.shared.requestConfiguration(providerID: provider.id), tags: UserDefaults.standard.stringArray(forKey: "providerTags.\(provider.id)") ?? [])
+                ProviderTransferItem(provider)
             }
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(ProviderTransferDocument(version: 1, providers: items))
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("rikkars-providers.json")
             try data.write(to: file, options: .atomic)
             let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-            if let popover = share.popoverPresentationController { popover.barButtonItem = navigationItem.leftBarButtonItem }
+            if let popover = share.popoverPresentationController { popover.barButtonItem = navigationItem.rightBarButtonItems?[1] }
             present(share, animated: true)
         } catch { showError("导出失败：\(error.localizedDescription)") }
     }
@@ -86,24 +172,31 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             let data = try Data(contentsOf: url)
-            let transferData: Data
-            if url.pathExtension.lowercased() == "json" {
-                transferData = data
-            } else {
-                let request = VNDetectBarcodesRequest()
-                request.symbologies = [.qr]
-                try VNImageRequestHandler(data: data).perform([request])
-                guard let value = request.results?.first?.payloadStringValue, let decoded = value.data(using: .utf8) else { throw ProviderTransferError.invalidQRCode }
-                transferData = decoded
-            }
-            let document = try JSONDecoder().decode(ProviderTransferDocument.self, from: transferData)
-            guard document.version == 1 else { throw ProviderTransferError.unsupportedVersion }
-            for item in document.providers {
-                try AppDatabase.shared.save(item.provider)
-                UserDefaults.standard.set(item.tags, forKey: "providerTags.\(item.provider.id)")
-                try AppDatabase.shared.save(item.requestConfiguration ?? ProviderRequestConfigurationRecord(providerID: item.provider.id, headersJSON: "{}", bodyJSON: "{}"))
-            }
-            reloadProviders()
+            reviewImport(try url.pathExtension.lowercased() == "json" ? data : Self.decodeQR(data))
+        } catch { showError("导入失败：\(error.localizedDescription)") }
+    }
+
+    func reviewImport(_ data:Data) {
+        do {
+            let document = try ProviderTransferDocument.decode(data)
+            guard document.providers.allSatisfy({ (try? $0.provider.api.endpoint($0.provider.baseURL)) != nil }) else { throw OpenAICompatibleClient.ClientError.invalidURL }
+            let preview = document.providers.map { $0.provider.name + "\n" + $0.provider.shareable.baseURL }.joined(separator:"\n\n")
+            let alert = UIAlertController(title:"导入提供商配置",message:preview + "\n\n将新增提供商，保留现有配置。请单独设置 API Key。",preferredStyle:.alert)
+            alert.addAction(UIAlertAction(title:"取消",style:.cancel))
+            alert.addAction(UIAlertAction(title:"导入",style:.default) { [weak self] _ in
+                do {
+                    for item in document.providers {
+                        var added = item.provider.shareable
+                        added.id = UUID().uuidString
+                        try AppDatabase.shared.save(added)
+                        UserDefaults.standard.set(item.tags,forKey:"providerTags." + added.id)
+                        UserDefaults.standard.set(item.models,forKey:"models." + added.id)
+                        if item.enabled == false || added.model.isEmpty { ChatPreferences.toggle("providers.disabled",added.id) }
+                    }
+                    self?.reloadProviders()
+                } catch { self?.showError("导入失败：\(error.localizedDescription)") }
+            })
+            present(alert,animated:true)
         } catch { showError("导入失败：\(error.localizedDescription)") }
     }
 
@@ -121,7 +214,9 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         let editor = ProviderEditorViewController(provider: provider, apiKey: apiKey, requestConfiguration: requestConfiguration)
         editor.onSave = { [weak self] record, newAPIKey, headersJSON, bodyJSON, tags in
             do {
+                if let provider { ChatPreferences.rememberModel(provider) }
                 try AppDatabase.shared.save(record)
+                ChatPreferences.rememberModel(record)
                 UserDefaults.standard.set(tags, forKey: "providerTags.\(record.id)")
                 try AppDatabase.shared.save(ProviderRequestConfigurationRecord(
                     providerID: record.id,
@@ -190,8 +285,36 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         content.secondaryTextProperties.color = .secondaryLabel
         content.secondaryTextProperties.numberOfLines = 0
         content.secondaryTextProperties.lineBreakMode = .byCharWrapping
+        cell.accessoryType = .none
+        let disabled = ChatPreferences.strings("providers.disabled").contains(provider.id)
+        content.image = UI.logo(provider.name + " " + provider.model,size:40)
+        content.imageProperties.tintColor = Ink.onSurface
+        content.imageToTextPadding = 12
+        content.textProperties.font = .systemFont(ofSize:16,weight:.medium)
+        content.textProperties.color = Ink.onSurface
+        content.secondaryTextProperties.font = .systemFont(ofSize:12)
+        content.secondaryTextProperties.color = Ink.onSurfaceVariant
+        content.textToSecondaryTextVerticalPadding = 4
+        content.directionalLayoutMargins = .init(top:17,leading:16,bottom:17,trailing:8)
         cell.contentConfiguration = content
-        cell.accessoryType = .disclosureIndicator
+        var background = UIBackgroundConfiguration.clear()
+        background.backgroundInsets = .init(top:4,leading:0,bottom:4,trailing:0)
+        background.backgroundColor = disabled ? Ink.errorContainer : Ink.surfaceBright
+        background.cornerRadius = 12
+        cell.backgroundConfiguration = background
+        cell.showsReorderControl = true
+        let status = UIButton(type:.system)
+        status.titleLabel?.font = .systemFont(ofSize:11,weight:.medium)
+        status.setTitle((disabled ? "禁用" : "启用") + " · " + String(ChatPreferences.models(provider).count),for:.normal)
+        status.setTitleColor(disabled ? Ink.onErrorContainer : Ink.onPrimaryContainer,for:.normal)
+        status.backgroundColor = disabled ? Ink.surfaceBright : Ink.primaryContainer
+        status.layer.cornerRadius = 7
+        status.frame = CGRect(x:0,y:0,width:59,height:30)
+        status.addAction(UIAction { [weak self] _ in
+            ChatPreferences.toggle("providers.disabled",provider.id)
+            self?.reloadProviders()
+        },for:.touchUpInside)
+        cell.accessoryView = status
         return cell
     }
 
@@ -204,6 +327,15 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         let provider = providers[indexPath.row]
         return UIContextMenuConfiguration(identifier: provider.id as NSString, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [
+                UIAction(title:"模型",image:UI.icon("cube")) { [weak self] _ in
+                    let picker = ModelPicker(current:provider) { [weak self] item in
+                        do { try ChatPreferences.select(item); self?.reloadProviders() }
+                        catch { self?.showError(error.localizedDescription) }
+                    }
+                    picker.filterID = provider.id
+                    picker.configure = { [weak self] in self?.presentEditor(for:provider) }
+                    self?.present(picker,animated:true)
+                },
                 UIAction(title: "二维码分享配置", image: UIImage(systemName: "qrcode")) { _ in self?.showQRCode(for: provider) },
                 UIAction(title: "编辑", image: UIImage(systemName: "pencil")) { _ in self?.presentEditor(for: provider) },
                 UIAction(title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in self?.confirmDelete(provider) }
@@ -213,10 +345,15 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
 
     private func showQRCode(for provider: ProviderRecord) {
         do {
-            let item = ProviderTransferItem(provider: provider, requestConfiguration: try AppDatabase.shared.requestConfiguration(providerID: provider.id), tags: UserDefaults.standard.stringArray(forKey: "providerTags.\(provider.id)") ?? [])
-            let data = try JSONEncoder().encode(ProviderTransferDocument(version: 1, providers: [item]))
-            guard data.count <= 2_000 else { throw ProviderTransferError.invalidQRCode }
-            guard let text = String(data: data, encoding: .utf8) else { throw ProviderTransferError.invalidQRCode }
+            let item = ProviderTransferItem(provider)
+            var compact = item
+            var text = try compact.androidCode()
+            if text.utf8.count > 2000 {
+                compact.models = [provider.model]
+                text = try compact.androidCode()
+            }
+            let data = Data(text.utf8)
+            guard data.count <= 2000 else { throw ProviderTransferError.invalidQRCode }
             let filter = CIFilter.qrCodeGenerator()
             filter.message = Data(text.utf8)
             filter.correctionLevel = "M"
@@ -237,7 +374,7 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
 }
 
 @MainActor
-private final class FavoriteModelsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+final class FavoriteModelsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private struct Item {
         let provider: ProviderRecord
         let model: String
@@ -248,7 +385,7 @@ private final class FavoriteModelsViewController: UIViewController, UITableViewD
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "收藏模型"
-        view.backgroundColor = .systemGroupedBackground
+        view.backgroundColor = Ink.surfaceContainer
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "FavoriteModel")
@@ -287,7 +424,7 @@ private final class FavoriteModelsViewController: UIViewController, UITableViewD
         do {
             var updated = item.provider
             updated.model = item.model
-            try AppDatabase.shared.save(updated)
+            try ChatPreferences.select(updated)
             let alert = UIAlertController(title: "已切换模型", message: "\(item.provider.name) 当前模型已设为 \(item.model)。", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "好", style: .default))
             present(alert, animated: true)
@@ -331,11 +468,14 @@ private final class ProviderEditorViewController: UIViewController {
     }()
     private let headersView = UITextView()
     private let bodyView = UITextView()
+    private let kind = UISegmentedControl(items: ProviderProtocol.allCases.map(\.title))
+    private var api: ProviderProtocol { ProviderProtocol.allCases[kind.selectedSegmentIndex] }
     private let discoverModelsButton = UIButton(type: .system)
 
     init(provider: ProviderRecord?, apiKey: String, requestConfiguration: ProviderRequestConfigurationRecord) {
         self.provider = provider
         super.init(nibName: nil, bundle: nil)
+        kind.selectedSegmentIndex = ProviderProtocol.allCases.firstIndex(of: provider?.api ?? .openAI) ?? 0
         nameField.text = provider?.name
         urlField.text = provider?.baseURL
         modelField.text = provider?.model
@@ -350,15 +490,20 @@ private final class ProviderEditorViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = provider == nil ? "添加 Provider" : "编辑 Provider"
-        view.backgroundColor = .systemGroupedBackground
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "保存", style: .done, target: self, action: #selector(save))
+        title = provider == nil ? "添加提供商" : "配置提供商"
+        nameField.accessibilityIdentifier = "provider.name"
+        urlField.accessibilityIdentifier = "provider.url"
+        modelField.accessibilityIdentifier = "provider.model"
+        tagsField.accessibilityIdentifier = "provider.tags"
+        view.backgroundColor = Ink.surfaceContainer
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "保存", style: .plain, target: self, action: #selector(save))
         discoverModelsButton.contentHorizontalAlignment = .left
         discoverModelsButton.addTarget(self, action: #selector(discoverModels), for: .touchUpInside)
 
         let stack = UIStackView(arrangedSubviews: [
+            Self.label("提供商类型"), kind,
             Self.label("名称"), nameField,
-            Self.label("兼容 OpenAI 的 API 地址"), urlField,
+            Self.label("API 地址"), urlField,
             Self.label("模型 ID"), modelField, discoverModelsButton,
             Self.label("标签（逗号分隔）"), tagsField,
             Self.label("API Key（保存在钥匙串）"), keyField,
@@ -377,7 +522,7 @@ private final class ProviderEditorViewController: UIViewController {
         }
         [nameField, urlField, modelField, tagsField, keyField].forEach { field in
             field.snp.makeConstraints { $0.height.equalTo(46) }
-            field.backgroundColor = .secondarySystemGroupedBackground
+            field.backgroundColor = Ink.surfaceBright
             field.layer.cornerRadius = 10
             field.clearButtonMode = .whileEditing
             field.autocorrectionType = .no
@@ -386,7 +531,7 @@ private final class ProviderEditorViewController: UIViewController {
         }
         [headersView, bodyView].forEach { textView in
             textView.font = .preferredFont(forTextStyle: .body)
-            textView.backgroundColor = .secondarySystemGroupedBackground
+            textView.backgroundColor = Ink.surfaceBright
             textView.layer.cornerRadius = 10
             textView.snp.makeConstraints { $0.height.equalTo(120) }
         }
@@ -410,7 +555,8 @@ private final class ProviderEditorViewController: UIViewController {
             name: name,
             baseURL: url.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
             model: model,
-            createdAt: provider?.createdAt ?? Date().timeIntervalSince1970
+            createdAt: provider?.createdAt ?? Date().timeIntervalSince1970,
+            apiType: api.rawValue
         )
         let headersJSON = headersView.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let bodyJSON = bodyView.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -425,29 +571,24 @@ private final class ProviderEditorViewController: UIViewController {
     }
 
     @objc private func discoverModels() {
+        let type = api
         guard let rawURL = urlField.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-              var components = URLComponents(string: rawURL), components.host != nil,
-              ["https", "http"].contains(components.scheme?.lowercased() ?? "") else {
-            showEditorError("请先填写有效的 Provider 地址。"); return
-        }
-        let basePath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        components.path = "/" + (basePath.isEmpty ? "" : basePath + "/") + "models"
-        guard let endpoint = components.url else { showEditorError("Provider 地址无效。"); return }
+              let endpoint = try? type.endpoint(rawURL) else { showEditorError("请先填写有效的提供商地址。"); return }
         let apiKey = keyField.text ?? ""
+        let headers = headersView.text ?? "{}"
+        discoverModelsButton.isEnabled = false
         Task {
+            defer { discoverModelsButton.isEnabled = true }
             do {
                 var request = URLRequest(url: endpoint)
                 request.setValue("application/json", forHTTPHeaderField: "Accept")
-                if !apiKey.isEmpty { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
-                if let config = try? AppDatabase.shared.requestConfiguration(providerID: provider?.id ?? ""),
-                   let data = config.headersJSON.data(using: .utf8),
-                   let headers = try JSONSerialization.jsonObject(with: data) as? [String: String] {
-                    headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-                }
+                let extra = try JSONSerialization.jsonObject(with: Data(headers.utf8)) as? [String:String]
+                extra?.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+                type.authenticate(&request, key: apiKey)
                 let (data, response) = try await URLSession.shared.data(for: request)
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw ProviderTransferError.modelFetchFailed }
                 let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                let models = Array(Set((object?["data"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })).sorted()
+                let models = type.models(object ?? [:])
                 guard !models.isEmpty else { throw ProviderTransferError.noModels }
                 await MainActor.run { self.presentModelChoices(models) }
             } catch { await MainActor.run { self.showEditorError("获取模型失败：\(error.localizedDescription)") } }
@@ -456,6 +597,7 @@ private final class ProviderEditorViewController: UIViewController {
 
     private func presentModelChoices(_ models: [String]) {
         let key = modelFavoritesKey
+        UserDefaults.standard.set(models, forKey: "models." + (provider?.id ?? draftProviderID))
         let favorites = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
         let alert = UIAlertController(title: "模型目录", message: "选择模型后可设为当前模型，或单独管理收藏。", preferredStyle: .actionSheet)
         for model in models {
@@ -487,7 +629,8 @@ private final class ProviderEditorViewController: UIViewController {
         let label = UILabel()
         label.text = text
         label.font = .preferredFont(forTextStyle: .footnote)
-        label.textColor = .secondaryLabel
+        label.textColor = Ink.onSurfaceVariant
+        label.numberOfLines = 0
         return label
     }
 
@@ -513,32 +656,7 @@ private final class ProviderEditorViewController: UIViewController {
     }
 }
 
-private struct ProviderTransferDocument: Codable {
-    let version: Int
-    let providers: [ProviderTransferItem]
-}
-
-private struct ProviderTransferItem: Codable {
-    let provider: ProviderRecord
-    let requestConfiguration: ProviderRequestConfigurationRecord?
-    let tags: [String]
-
-    init(provider: ProviderRecord, requestConfiguration: ProviderRequestConfigurationRecord?, tags: [String] = []) {
-        self.provider = provider
-        self.requestConfiguration = requestConfiguration
-        self.tags = tags
-    }
-
-    private enum CodingKeys: String, CodingKey { case provider, requestConfiguration, tags }
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        provider = try container.decode(ProviderRecord.self, forKey: .provider)
-        requestConfiguration = try container.decodeIfPresent(ProviderRequestConfigurationRecord.self, forKey: .requestConfiguration)
-        tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
-    }
-}
-
-private enum ProviderTransferError: LocalizedError {
+enum ProviderTransferError: LocalizedError {
     case unsupportedVersion, modelFetchFailed, noModels, invalidQRCode
     var errorDescription: String? {
         switch self {
@@ -558,12 +676,12 @@ private final class ProviderQRCodeViewController: UIViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Provider 二维码"
+        title = "提供商二维码"
         view.backgroundColor = .systemBackground
         let imageView = UIImageView(image: image)
         imageView.contentMode = .scaleAspectFit
         let note = UILabel()
-        note.text = "使用另一台设备保存此二维码，再在 Provider 配置页选择二维码图片导入。API Key 不包含在二维码中。"
+        note.text = "在 Android 或 iOS 提供商页扫描导入。二维码不含密钥和自定义请求参数。模型目录过长时仅分享当前模型。"
         note.font = .preferredFont(forTextStyle: .body)
         note.textColor = .secondaryLabel
         note.numberOfLines = 0

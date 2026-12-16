@@ -13,6 +13,14 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>在你授权后查询日程或创建日历事件。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>拍摄聊天附件或扫描提供商配置二维码。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于将语音识别为聊天输入。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于将语音识别为聊天输入。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -1,0 +1,501 @@
+import AVFoundation
+import SnapKit
+import UIKit
+
+extension ChatViewController {
+  func visibleTurns(_ messages: [MessageRecord], summary: ConversationSummaryRecord?) -> [ChatTurn]
+  {
+    let prefix =
+      waitingForRegeneration.flatMap { target in messages.firstIndex { $0.id == target.id } }
+      ?? messages.count
+    return messages.prefix(prefix).filter { item in
+      infoByID[item.id]?.hidden != true && item.createdAt > (summary?.coveredThrough ?? -.infinity)
+    }.map(OpenAICompatibleClient.storedTurn)
+  }
+
+  func saveReply(_ response: ChatCompletionResult) throws {
+    var item =
+      waitingForRegeneration
+      ?? MessageRecord(
+        id: UUID().uuidString, conversationID: conversation.id, role: "assistant",
+        content: response.text, createdAt: Date().timeIntervalSince1970)
+    var info = infoByID[item.id] ?? MessageInfo()
+    if waitingForRegeneration != nil {
+      if info.alternatives.isEmpty { info.alternatives = [item.content] }
+      info.snapshot()
+      info.alternatives.append(response.text)
+      info.selectedIndex = info.alternatives.count - 1
+      info.translation = nil
+      item.content = response.text
+    }
+    info.model = provider.model
+    info.reportedModel = response.model
+    info.tokens = response.tokens
+    info.reasoning = response.reasoning.isEmpty ? nil : response.reasoning
+    try AppDatabase.shared.storeMessage(item, info: info, replace: waitingForRegeneration != nil)
+  }
+
+  func renderSavedMessages() {
+    let db = AppDatabase.shared
+    do {
+      cachedMessages = try db.messages(for: conversation.id)
+      infoByID = try db.messageInfo(for: conversation.id)
+    } catch {
+      showError(error.localizedDescription)
+      return
+    }
+    previewList?.refresh()
+    messageStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    liveBody = nil
+    liveStatus = nil
+    liveRow = nil
+    for item in cachedMessages {
+      let row = messageRow(item)
+      messageStack.addArrangedSubview(row)
+    }
+    if liveStreamingStartedAt != nil {
+      let stack = UI.stack(spacing: 5)
+      stack.addArrangedSubview(authorHeader(user: false, model: provider.model))
+      let status = UI.label("正在思考…", 14, color: Ink.onSurfaceVariant, lines: 0)
+      status.accessibilityLabel = "正在思考"
+      let body = makeRichTextView(renderMessageBody(liveStreamingText), inset: .zero)
+      body.isHidden = liveStreamingText.isEmpty
+      stack.addArrangedSubview(status)
+      stack.addArrangedSubview(body)
+      messageStack.addArrangedSubview(stack)
+      liveRow = stack
+      liveBody = body
+      liveStatus = status
+      if !liveStreamingText.isEmpty {
+        status.isHidden = true
+        status.accessibilityLabel = nil
+      }
+    }
+    if liveStreamingStartedAt == nil && !suggestions.isEmpty {
+      for text in suggestions {
+        let suggestion = UI.pill(text, symbol: "arrow.up.left") { [weak self] in
+          guard let self else { return }
+          self.inputViewBox.insertText(text)
+          self.textViewDidChange(self.inputViewBox)
+          self.inputViewBox.becomeFirstResponder()
+        }
+        suggestion.titleLabel?.numberOfLines = 0
+        suggestion.contentHorizontalAlignment = .leading
+        messageStack.addArrangedSubview(suggestion)
+      }
+    }
+    refreshHeader()
+    updateSendButtonState()
+    transcriptRevision &+= 1
+    let revision = transcriptRevision
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.transcriptRevision == revision else { return }
+      self.view.layoutIfNeeded()
+      if let target = self.jumpTarget,
+        let index = self.cachedMessages.firstIndex(where: { $0.id == target })
+      {
+        self.jumpTarget = nil
+        self.jump(to: index)
+      } else {
+        self.scrollTranscriptToBottom()
+      }
+    }
+  }
+
+  func appendToTranscript(_ text: String) {
+    liveStreamingText += text
+    guard liveRender == nil else { return }
+    liveRender = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 40_000_000)
+      guard let self, !Task.isCancelled, self.liveStreamingStartedAt != nil else { return }
+      self.liveRender = nil
+      let scroll = self.transcriptScrollView
+      let follow =
+        scroll.contentSize.height - scroll.bounds.height - scroll.contentOffset.y < 100
+        && !scroll.isDragging
+      self.liveStatus?.isHidden = !self.liveStreamingText.isEmpty
+      if !self.liveStreamingText.isEmpty { self.liveStatus?.accessibilityLabel = nil }
+      if ChatPreferences.flag("chat.showThinking", fallback: true), !self.liveReasoning.isEmpty {
+        self.liveStatus?.text = self.liveReasoning
+      }
+      self.liveBody?.isHidden = self.liveStreamingText.isEmpty
+      self.liveBody?.attributedText = self.renderMessageBody(self.liveStreamingText)
+      if follow && ChatPreferences.flag("chat.autoScroll", fallback: true) {
+        self.view.layoutIfNeeded()
+        self.scrollTranscriptToBottom()
+      }
+    }
+  }
+
+  func authorHeader(user: Bool, model: String) -> UIView {
+    let stack = UI.stack(axis: .horizontal, spacing: 8)
+    if user {
+      stack.addArrangedSubview(UIView())
+      stack.addArrangedSubview(UI.label(ChatPreferences.nickname, 14, .medium))
+      stack.addArrangedSubview(UI.avatar(ChatPreferences.nickname, side: 28))
+    } else {
+      if ChatPreferences.flag("chat.modelIcon", fallback: true) {
+        let logo = UIImageView(image: assistantAvatar ?? UI.logo(model, size: 28))
+        logo.contentMode = .scaleAspectFill
+        logo.layer.cornerRadius = 14
+        logo.clipsToBounds = true
+        logo.tintColor = Ink.onSurface
+        logo.snp.makeConstraints { $0.width.height.equalTo(28) }
+        stack.addArrangedSubview(logo)
+      }
+      if ChatPreferences.flag("chat.modelName", fallback: true) {
+        stack.addArrangedSubview(UI.label(model, 14, .medium, lines: 2))
+      }
+      stack.addArrangedSubview(UIView())
+    }
+    return stack
+  }
+
+  private func messageRow(_ item: MessageRecord) -> UIView {
+    let user = item.role == "user"
+    let info = infoByID[item.id] ?? MessageInfo()
+    let row = UI.stack(spacing: 4)
+    row.accessibilityIdentifier = "message." + item.id
+    if info.hidden {
+      row.alpha = 0.5
+      row.addArrangedSubview(UI.label("已从上下文隐藏", 11, color: Ink.outline))
+    }
+    if item.role == "tool" {
+      row.addArrangedSubview(UI.label("工具结果", 13, .medium, color: Ink.primary))
+    } else if !user || ChatPreferences.flag("chat.userAvatar", fallback: true) {
+      row.addArrangedSubview(authorHeader(user: user, model: info.model ?? provider.model))
+    }
+    if let thinking = info.reasoning, !thinking.isEmpty,
+      ChatPreferences.flag("chat.showThinking", fallback: true)
+    {
+      let text = UI.label(thinking, 14, color: Ink.onSurfaceVariant, lines: 0)
+      text.isHidden = ChatPreferences.flag("chat.foldThinking", fallback: true)
+      let toggle = UI.pill("思考过程", symbol: "brain") { [weak text] in text?.isHidden.toggle() }
+      row.addArrangedSubview(UI.stack([toggle, UIView()], axis: .horizontal))
+      row.addArrangedSubview(text)
+    }
+    let bubble = user || ChatPreferences.flag("chat.assistantBubble")
+    let text = makeRichTextView(
+      renderMessageBody(item.content),
+      inset: bubble ? UIEdgeInsets(top: 9, left: 12, bottom: 9, right: 12) : .zero)
+    text.accessibilityIdentifier = "message.body." + item.role
+    if bubble {
+      text.layer.cornerRadius = 16
+      text.backgroundColor = user ? Ink.primaryContainer : Ink.surfaceContainerHigh
+    }
+    if user {
+      let wrap = UIView()
+      wrap.addSubview(text)
+      text.snp.makeConstraints {
+        $0.top.bottom.trailing.equalToSuperview()
+        $0.leading.greaterThanOrEqualToSuperview().inset(24)
+        $0.width.lessThanOrEqualTo(wrap.snp.width).multipliedBy(0.9)
+      }
+      row.addArrangedSubview(wrap)
+    } else if item.role == "assistant", RichReply.needsRender(item.content),
+      StoredAgentToolCallsPayload.decode(item.content) == nil
+    {
+      let rich = RichReply(item.content, fontSize: syntaxFont.pointSize, fallback: text)
+      rich.didResize = { [weak self] in
+        guard let self else { return }
+        let scroll = self.transcriptScrollView
+        let follow = scroll.contentSize.height - scroll.bounds.height - scroll.contentOffset.y < 80
+        self.view.layoutIfNeeded()
+        if follow && !scroll.isDragging { self.scrollTranscriptToBottom() }
+      }
+      row.addArrangedSubview(rich)
+    } else {
+      row.addArrangedSubview(text)
+    }
+    if let translation = info.translation {
+      row.addArrangedSubview(UI.label(translation, 15, color: Ink.onSurfaceVariant, lines: 0))
+    }
+    if sendingTask == nil || cachedMessages.last?.id != item.id {
+      row.addArrangedSubview(messageActions(item, info))
+    }
+    if let count = info.tokens, ChatPreferences.flag("chat.tokens", fallback: true) {
+      let countLabel = UI.label("Tokens: \(count)", 11, color: Ink.outline)
+      countLabel.textAlignment = .center
+      row.addArrangedSubview(countLabel)
+    }
+    return row
+  }
+
+  private func messageActions(_ item: MessageRecord, _ info: MessageInfo) -> UIView {
+    let user = item.role == "user"
+    let actions = UI.stack(axis: .horizontal, spacing: 6)
+    if user { actions.addArrangedSubview(UIView()) }
+    func action(_ name: String, _ symbol: String, _ handler: @escaping (ChatViewController) -> Void)
+    {
+      let button = UI.button(symbol, name, side: 32, size: 15) { [weak self] in
+        if let self { handler(self) }
+      }
+      button.tintColor = Ink.onSurfaceVariant
+      actions.addArrangedSubview(button)
+    }
+    action("复制", "doc.on.doc") { UIPasteboard.general.string = $0.displayContent(item.content) }
+    if item.role != "tool" && StoredAgentToolCallsPayload.decode(item.content) == nil {
+      action("重新生成", "arrow.clockwise") { $0.regenerate(item) }
+    }
+    if item.role == "assistant" {
+      action("朗读", "speaker.wave.2") { chat in
+        if chat.speechSynthesizer.isSpeaking {
+          chat.speechSynthesizer.stopSpeaking(at: .immediate)
+        } else {
+          chat.speakText(chat.displayContent(item.content))
+        }
+      }
+      action("翻译", "character.book.closed") { $0.translate(item) }
+    }
+    action("更多选项", "ellipsis") { $0.messageOptions(item, info) }
+    if info.alternatives.count > 1 {
+      action("上一版", "chevron.left") { $0.selectReply(item, info, offset: -1) }
+      actions.addArrangedSubview(UI.label("\(info.selectedIndex+1)/\(info.alternatives.count)", 11))
+      action("下一版", "chevron.right") { $0.selectReply(item, info, offset: 1) }
+    }
+    if !user { actions.addArrangedSubview(UIView()) }
+    if ChatPreferences.flag("chat.showDate") {
+      actions.addArrangedSubview(
+        UI.label(
+          Date(timeIntervalSince1970: item.createdAt).formatted(date: .omitted, time: .shortened),
+          10, color: Ink.outline))
+    }
+    return actions
+  }
+
+  func regenerate(_ item: MessageRecord) {
+    guard !busy, requireProvider() else { return }
+    if item.role == "user" {
+      confirm("重新生成", detail: "将保留原聊天，并从这条消息创建分支。") { [weak self] in
+        guard let self else { return }
+        if let next = self.openBranch(through: item.id) {
+          next.loadViewIfNeeded()
+          next.startConversationRequest()
+        }
+      }
+    } else {
+      waitingForRegeneration = item
+      startConversationRequest()
+    }
+  }
+
+  func selectReply(_ item: MessageRecord, _ info: MessageInfo, offset: Int) {
+    guard !busy, !info.alternatives.isEmpty else { return }
+    var updated = info
+    guard let content = updated.selectVersion(offset: offset) else { return }
+    var message = item
+    message.content = content
+    updateMessage(message, updated)
+  }
+
+  func updateMessage(_ item: MessageRecord, _ info: MessageInfo) {
+    do {
+      try AppDatabase.shared.storeMessage(item, info: info, replace: true)
+      renderSavedMessages()
+    } catch { showError(error.localizedDescription) }
+  }
+
+  func messageOptions(_ item: MessageRecord, _ info: MessageInfo) {
+    guard !busy else { return }
+    var actions: [(String, () -> Void)] = []
+    let text = displayContent(item.content)
+    let tool = item.role == "tool" || StoredAgentToolCallsPayload.decode(item.content) != nil
+    if !tool {
+      actions.append(
+        (
+          "编辑消息",
+          { [weak self] in
+            let editor = LongEditor(
+              title: "编辑消息", text: StoredChatPayload.decode(item.content)?.text ?? text
+            ) { [weak self] updated in
+              guard !updated.isEmpty else { return }
+              var message = item
+              if let original = StoredChatPayload.decode(item.content) {
+                let payload = StoredChatPayload(
+                  format: original.format, text: updated, imageJPEGBase64: original.imageJPEGBase64,
+                  media: original.media)
+                guard let data = try? JSONEncoder().encode(payload) else { return }
+                message.content = String(decoding: data, as: UTF8.self)
+              } else {
+                message.content = updated
+              }
+              var metadata = info
+              if !metadata.alternatives.isEmpty {
+                metadata.alternatives[metadata.selectedIndex] = message.content
+              }
+              metadata.translation = nil
+              self?.updateMessage(message, metadata)
+            }
+            self?.present(UINavigationController(rootViewController: editor), animated: true)
+          }
+        ))
+      actions.append(
+        (
+          info.hidden ? "加入上下文" : "从上下文隐藏",
+          { [weak self] in
+            var updated = info
+            updated.hidden.toggle()
+            self?.updateMessage(item, updated)
+          }
+        ))
+    }
+    if item.role == "user" {
+      actions.append(("创建分支", { [weak self] in self?.openBranch(through: item.id) }))
+    }
+    actions.append(
+      (
+        info.favorite ? "取消收藏" : "添加收藏",
+        { [weak self] in
+          var updated = info
+          updated.favorite.toggle()
+          self?.updateMessage(item, updated)
+        }
+      ))
+    actions.append(("分享", { [weak self] in self?.share([text]) }))
+    if let model = info.model {
+      actions.append(
+        (
+          "模型信息",
+          { [weak self] in
+            self?.notice("模型信息", "请求模型\n\(model)\n\n服务返回的模型标识\n\(info.reportedModel ?? "未提供")")
+          }
+        ))
+    }
+    if !tool {
+      actions.append(
+        (
+          "删除消息",
+          { [weak self] in
+            self?.confirm("删除此消息？", button: "删除") { [weak self] in
+              do {
+                try AppDatabase.shared.removeMessages([item], in: item.conversationID)
+                self?.renderSavedMessages()
+              } catch { self?.showError(error.localizedDescription) }
+            }
+          }
+        ))
+    }
+    choose("消息操作", options: actions)
+  }
+
+  func translate(_ item: MessageRecord) {
+    var choices: [(String, () -> Void)] = ["简体中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语"].map {
+      language in
+      (
+        language,
+        { [weak self] in
+          guard let self, !self.busy, self.requireProvider() else { return }
+          self.draftTask = Task {
+            defer {
+              self.draftTask = nil
+              self.updateSendButtonState()
+            }
+            do {
+              let translator = ModelPurpose.translation.provider ?? self.provider
+              let result = try await self.client.stream(
+                provider: translator,
+                turns: [
+                  ChatTurn(
+                    role: "user",
+                    content: PromptTemplate.translation.render([
+                      "source_text": self.displayContent(item.content), "source_lang": "自动检测",
+                      "target_lang": language,
+                    ]))
+                ], selectedModel: translator.model
+              ) { _ in }
+              try Task.checkCancellation()
+              var info = self.infoByID[item.id] ?? MessageInfo()
+              info.translation = result.text
+              self.updateMessage(item, info)
+            } catch { if !Task.isCancelled { self.showError(error.localizedDescription) } }
+          }
+          self.updateSendButtonState()
+        }
+      )
+    }
+    if var info = infoByID[item.id], info.translation != nil {
+      info.translation = nil
+      choices.append(("清除翻译", { [weak self] in self?.updateMessage(item, info) }))
+    }
+    choose("翻译", options: choices)
+  }
+
+  func togglePreview() {
+    if let previewList {
+      previewList.removeFromSuperview()
+      self.previewList = nil
+      return
+    }
+    view.endEditing(true)
+    let preview = ChatPreview(chat: self)
+    view.addSubview(preview)
+    preview.snp.makeConstraints { $0.edges.equalTo(transcriptScrollView) }
+    previewList = preview
+  }
+
+  func jump(to index: Int) {
+    if previewList != nil { togglePreview() }
+    guard messageStack.arrangedSubviews.indices.contains(index) else { return }
+    let row = messageStack.arrangedSubviews[index]
+    transcriptScrollView.scrollRectToVisible(
+      row.convert(row.bounds, to: transcriptScrollView).insetBy(dx: 0, dy: -12), animated: true)
+  }
+}
+
+@MainActor
+final class ChatPreview: UIView, UITableViewDelegate, UITableViewDataSource {
+  private weak var chat: ChatViewController?
+  private let list = UITableView()
+  private var matches: [Int] = []
+  private lazy var field = UI.search("搜索", target: self, action: #selector(refresh))
+
+  init(chat: ChatViewController) {
+    self.chat = chat
+    super.init(frame: .zero)
+    backgroundColor = Ink.surface
+    list.backgroundColor = .clear
+    list.delegate = self
+    list.dataSource = self
+    list.keyboardDismissMode = .onDrag
+    addSubview(field)
+    addSubview(list)
+    field.snp.makeConstraints { $0.top.leading.trailing.equalToSuperview().inset(14) }
+    list.snp.makeConstraints {
+      $0.top.equalTo(field.snp.bottom).offset(8)
+      $0.leading.trailing.bottom.equalToSuperview()
+    }
+    refresh()
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  @objc func refresh() {
+    guard let chat else { return }
+    let query = field.text ?? ""
+    matches = chat.cachedMessages.indices.filter {
+      query.isEmpty
+        || chat.displayContent(chat.cachedMessages[$0].content).localizedCaseInsensitiveContains(
+          query)
+    }
+    list.reloadData()
+  }
+  func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    matches.count
+  }
+  func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+    guard let chat, chat.cachedMessages.indices.contains(matches[indexPath.row]) else {
+      return cell
+    }
+    let item = chat.cachedMessages[matches[indexPath.row]]
+    cell.backgroundColor = .clear
+    cell.textLabel?.text = chat.displayContent(item.content)
+    cell.textLabel?.numberOfLines = 3
+    cell.detailTextLabel?.text =
+      item.role == "user"
+      ? ChatPreferences.nickname : chat.infoByID[item.id]?.model ?? chat.provider.model
+    cell.detailTextLabel?.textColor = Ink.primary
+    return cell
+  }
+  func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+    chat?.jump(to: matches[indexPath.row])
+  }
+}
