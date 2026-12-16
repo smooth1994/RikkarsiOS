@@ -8,48 +8,6 @@ import UIKit
 import UniformTypeIdentifiers
 
 @MainActor
-final class NativeExtensionsViewController: UITableViewController {
-    private let entries: [(String, String, () -> UIViewController)]
-
-    init() {
-        entries = [
-            ("Agent 工具", "多步工具调用与只读设备能力", { AgentToolsInfoViewController() }),
-            ("Skills", "管理全局提示技能", { SkillLibraryViewController() }),
-            ("记忆", "保存与检索普通记忆", { MemoryLibraryViewController() }),
-            ("结构化记忆表", "按模板管理带字段校验的记忆文档", { StructuredMemoryTablesViewController() }),
-            ("MCP 服务器", "配置 Streamable HTTP MCP 服务", { MCPServersViewController() }),
-            ("MCP OAuth", "通过系统浏览器完成 OAuth 2.1 授权", { MCPOAuthViewController() }),
-            ("工作区", "通过系统文件选择器授权目录", { WorkspaceLibraryViewController() }),
-            ("日历", "查询设备日历并创建日程", { CalendarEventsViewController() }),
-            ("全局搜索", "在会话、消息、Skills 和记忆中查找内容", { GlobalSearchViewController() }),
-            ("诊断日志", "查看脱敏的本机运行诊断", { DiagnosticsViewController() })
-        ]
-        super.init(style: .insetGrouped)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "扩展"
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Feature")
-    }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { entries.count }
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "Feature", for: indexPath)
-        var content = cell.defaultContentConfiguration()
-        content.text = entries[indexPath.row].0
-        content.secondaryText = entries[indexPath.row].1
-        content.image = UIImage(systemName: ["point.3.connected.trianglepath.dotted", "sparkles", "brain", "tablecells", "network", "person.badge.key", "folder", "calendar", "magnifyingglass", "stethoscope"][indexPath.row])
-        cell.contentConfiguration = content
-        cell.accessoryType = .disclosureIndicator
-        return cell
-    }
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        navigationController?.pushViewController(entries[indexPath.row].2(), animated: true)
-    }
-}
-
-@MainActor
 final class AgentToolsInfoViewController: UITableViewController {
     private let rows = [
         ("对话工具循环", "模型可连续调用受限工具，最多执行 8 次后结束，用户仍可随时取消请求。"),
@@ -69,74 +27,7 @@ final class AgentToolsInfoViewController: UITableViewController {
 }
 
 @MainActor
-private final class GlobalSearchViewController: UIViewController, UISearchBarDelegate, UITableViewDataSource, UITableViewDelegate {
-    private let searchBar = UISearchBar()
-    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
-    private var rows: [(title: String, detail: String, conversationID: String?)] = []
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "全局搜索"
-        view.backgroundColor = .systemGroupedBackground
-        searchBar.placeholder = "搜索消息、会话、Skills 或记忆"
-        searchBar.delegate = self
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Search")
-        view.addSubview(searchBar)
-        view.addSubview(tableView)
-        searchBar.snp.makeConstraints { $0.top.leading.trailing.equalTo(view.safeAreaLayoutGuide) }
-        tableView.snp.makeConstraints { $0.top.equalTo(searchBar.snp.bottom); $0.leading.trailing.bottom.equalTo(view.safeAreaLayoutGuide) }
-    }
-
-    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) { reload(query: searchText) }
-    private func reload(query: String) {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { rows = []; tableView.reloadData(); return }
-        var result: [(String, String, String?)] = []
-        let conversations = (try? AppDatabase.shared.conversations()) ?? []
-        for conversation in conversations where conversation.title.lowercased().contains(q) {
-            result.append((conversation.title, "会话", conversation.id))
-        }
-        for conversation in conversations {
-            let messages = (try? AppDatabase.shared.messages(for: conversation.id)) ?? []
-            for message in messages where message.content.lowercased().contains(q) {
-                result.append((String(message.content.prefix(100)), "消息 · \(conversation.title)", conversation.id))
-            }
-        }
-        for skill in (try? AppDatabase.shared.skills()) ?? [] where "\(skill.name) \(skill.descriptionText) \(skill.content)".lowercased().contains(q) {
-            result.append((skill.name, "Skill", nil))
-        }
-        for memory in (try? AppDatabase.shared.memories(includeArchived: false)) ?? [] where memory.content.lowercased().contains(q) {
-            result.append((String(memory.content.prefix(100)), "记忆", nil))
-        }
-        rows = Array(result.prefix(100))
-        tableView.reloadData()
-    }
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
-    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "Search", for: indexPath)
-        var content = cell.defaultContentConfiguration()
-        content.text = rows[indexPath.row].title
-        content.secondaryText = rows[indexPath.row].detail
-        content.secondaryTextProperties.numberOfLines = 2
-        cell.contentConfiguration = content
-        cell.accessoryType = rows[indexPath.row].conversationID == nil ? .none : .disclosureIndicator
-        return cell
-    }
-    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        guard let id = rows[indexPath.row].conversationID,
-              let conversation = try? AppDatabase.shared.conversations().first(where: { $0.id == id }),
-              let provider = try? AppDatabase.shared.providers().first(where: { $0.id == conversation.providerID }) else { return }
-        let assistantID = try? AppDatabase.shared.assistantID(forConversation: id)
-        let assistant = (try? AppDatabase.shared.assistants())?.first { $0.id == assistantID }
-        navigationController?.pushViewController(ChatViewController(conversation: conversation, provider: provider, assistant: assistant), animated: true)
-    }
-}
-
-@MainActor
-private final class DiagnosticsViewController: UITableViewController {
+final class DiagnosticsViewController: UITableViewController {
     private var entries: [(String, String)] = []
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -249,10 +140,25 @@ private final class SkillEditorViewController: UIViewController {
 
 @MainActor
 final class MemoryLibraryViewController: UITableViewController {
+    var assistantID: String?
+    private var archived = false
     private var memories: [MemoryRecord] = []
-    override func viewDidLoad() { super.viewDidLoad(); title = "记忆"; tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Memory"); navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(add)) }
+    override func viewDidLoad() { super.viewDidLoad(); title = "记忆"
+        navigationItem.leftItemsSupplementBackButton = true
+        navigationItem.leftBarButtonItem = UIBarButtonItem(image:UI.icon("archivebox"),primaryAction:UIAction { [weak self] _ in
+            guard let self else { return }
+            self.archived.toggle()
+            self.title = self.archived ? "已归档记忆" : "记忆"
+            self.reload()
+        })
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Memory"); navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .add, target: self, action: #selector(add)) }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); reload() }
-    private func reload() { memories = (try? AppDatabase.shared.memories()) ?? []; tableView.reloadData() }
+    private func reload() {
+        memories = ((try? AppDatabase.shared.memories(includeArchived:true)) ?? []).filter { item in
+            item.isArchived == archived && (assistantID == nil || (item.scope == "assistant" && item.scopeID == assistantID))
+        }
+        tableView.reloadData()
+    }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { memories.count }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell { let item = memories[indexPath.row]; let cell = tableView.dequeueReusableCell(withIdentifier: "Memory", for: indexPath); let assistantName = (try? AppDatabase.shared.assistants().first { $0.id == item.scopeID }?.name) ?? nil; let scopeName = item.scope == "global" ? "全局" : "助手 · \(assistantName ?? "已删除")"; var c = cell.defaultContentConfiguration(); c.text = String(item.content.prefix(72)); c.secondaryText = "\(scopeName) · \(Date(timeIntervalSince1970: item.updatedAt).formatted(date: .abbreviated, time: .shortened))"; cell.contentConfiguration = c; cell.accessoryType = .disclosureIndicator; return cell }
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) { tableView.deselectRow(at: indexPath, animated: true); edit(memories[indexPath.row]) }
@@ -260,7 +166,7 @@ final class MemoryLibraryViewController: UITableViewController {
     @objc private func add() { edit(nil) }
     private func edit(_ existing: MemoryRecord?) {
         let assistants = ((try? AppDatabase.shared.assistants()) ?? []).filter { !$0.isArchived }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let editor = MemoryEditorViewController(memory: existing, assistants: assistants)
+        let editor = MemoryEditorViewController(memory: existing, assistants: assistants, assistantID: assistantID)
         editor.onSave = { [weak self] content, scope, scopeID in do { let old = existing; let now = Date().timeIntervalSince1970; try AppDatabase.shared.save(MemoryRecord(id: old?.id ?? UUID().uuidString, content: content, scope: scope, scopeID: scopeID, createdAt: old?.createdAt ?? now, updatedAt: now, isArchived: old?.isArchived ?? false)); self?.reload(); self?.navigationController?.popViewController(animated: true) } catch { self?.show(error) } }
         navigationController?.pushViewController(editor, animated: true)
     }
@@ -275,10 +181,10 @@ private final class MemoryEditorViewController: UIViewController {
     private let assistants: [AssistantRecord]
     private var selectedScope: String
     private var selectedAssistantID: String
-    init(memory: MemoryRecord?, assistants: [AssistantRecord]) {
+    init(memory: MemoryRecord?, assistants: [AssistantRecord], assistantID: String?) {
         self.assistants = assistants
-        selectedScope = memory?.scope ?? "global"
-        selectedAssistantID = memory?.scopeID ?? ""
+        selectedScope = memory?.scope ?? (assistantID == nil ? "global" : "assistant")
+        selectedAssistantID = memory?.scopeID ?? assistantID ?? ""
         super.init(nibName: nil, bundle: nil)
         text.text = memory?.content ?? ""
     }
@@ -376,7 +282,21 @@ private final class StructuredMemoryDocumentsViewController: UITableViewControll
     private func reload() { items = ((try? AppDatabase.shared.memoryTableDocuments(templateID: template.id, includeDeleted: true)) ?? []).filter { $0.isDeleted == trash }; tableView.reloadData() }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { items.count }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell { let item = items[indexPath.row]; let cell = tableView.dequeueReusableCell(withIdentifier: "Document", for: indexPath); var c = cell.defaultContentConfiguration(); c.text = item.title; c.secondaryText = "修订版 \(item.revision)"; c.image = UIImage(systemName: trash ? "trash" : "doc.text"); cell.contentConfiguration = c; cell.accessoryType = .disclosureIndicator; return cell }
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) { tableView.deselectRow(at: indexPath, animated: true); edit(items[indexPath.row]) }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at:indexPath,animated:true)
+        let document = items[indexPath.row]
+        var options: [(String, () -> Void)] = [
+            ("修订历史", { [weak self] in self?.push(MemoryRevisionsPage(id:document.id)) })
+        ]
+        if !trash { options.insert(("编辑", { [weak self] in self?.edit(document) }), at:0) }
+        else {
+            options.append(("恢复", { [weak self] in
+                do { try AppDatabase.shared.setMemoryTableDocumentDeleted(false,id:document.id); self?.reload() }
+                catch { self?.notice("恢复失败",error.localizedDescription) }
+            }))
+        }
+        choose(document.title, options:options)
+    }
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? { let item = items[indexPath.row]; let action = UIContextualAction(style: trash ? .normal : .destructive, title: trash ? "恢复" : "移至回收站") { [weak self] _, _, done in guard let self else { done(false); return }; do { try AppDatabase.shared.setMemoryTableDocumentDeleted(!self.trash, id: item.id); self.reload(); done(true) } catch { self.presentError(title: "更新失败", message: error.localizedDescription); done(false) } }; return UISwipeActionsConfiguration(actions: [action]) }
     @objc private func toggleTrash() { trash.toggle(); navigationItem.rightBarButtonItems?.first?.title = trash ? "返回文档" : "回收站"; navigationItem.rightBarButtonItems?.last?.isEnabled = !trash; reload() }
     @objc private func add() { edit(nil) }
@@ -432,7 +352,7 @@ final class MCPServersViewController: UITableViewController {
 }
 
 @MainActor
-private final class MCPOAuthViewController: UITableViewController, ASWebAuthenticationPresentationContextProviding {
+final class MCPOAuthViewController: UITableViewController, ASWebAuthenticationPresentationContextProviding {
     private var servers: [MCPServerRecord] = []
     private var session: ASWebAuthenticationSession?
     override func viewDidLoad() { super.viewDidLoad(); title = "MCP OAuth"; tableView.register(UITableViewCell.self, forCellReuseIdentifier: "OAuth"); reload() }
@@ -515,14 +435,14 @@ private final class MCPServerEditorViewController: UIViewController {
     @objc private func save() { let n = name.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""; let raw = endpoint.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""; guard !n.isEmpty, let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, let data = headers.text.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) is [String: String] else { presentError(title: "配置无效", message: "名称、HTTP(S) 地址和 String-to-String Headers JSON 均需有效。"); return }; let item = MCPServerRecord(id: existing?.id ?? UUID().uuidString, name: n, endpoint: raw, headersJSON: headers.text, enabled: enabled.isOn, allowsAutomaticTools: autoTools.isOn, createdAt: existing?.createdAt ?? Date().timeIntervalSince1970); onSave?(item) }
 }
 
-struct MCPToolDescriptor: Decodable {
+nonisolated struct MCPToolDescriptor: Decodable, Sendable {
     let name: String
     let description: String?
     let inputSchema: [String: AnyCodableValue]?
     enum CodingKeys: String, CodingKey { case name, description; case inputSchema = "inputSchema" }
 }
 
-enum AnyCodableValue: Codable {
+nonisolated enum AnyCodableValue: Codable, Sendable {
     case string(String), number(Double), bool(Bool), object([String: AnyCodableValue]), array([AnyCodableValue]), null
     init(from decoder: Decoder) throws { let c = try decoder.singleValueContainer(); if c.decodeNil() { self = .null } else if let v = try? c.decode(Bool.self) { self = .bool(v) } else if let v = try? c.decode(Double.self) { self = .number(v) } else if let v = try? c.decode(String.self) { self = .string(v) } else if let v = try? c.decode([String: AnyCodableValue].self) { self = .object(v) } else { self = .array(try c.decode([AnyCodableValue].self)) } }
     func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); switch self { case .string(let v): try c.encode(v); case .number(let v): try c.encode(v); case .bool(let v): try c.encode(v); case .object(let v): try c.encode(v); case .array(let v): try c.encode(v); case .null: try c.encodeNil() } }

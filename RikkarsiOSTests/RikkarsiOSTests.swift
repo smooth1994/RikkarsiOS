@@ -11,24 +11,6 @@ import UIKit
 
 final class RikkarsiOSTests: XCTestCase {
 
-    override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
-    }
-
-    override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
-    }
-
-    func testExample() throws {
-        // This is an example of a functional test case.
-        // Use XCTAssert and related functions to verify your tests produce the correct results.
-        // Any test you write for XCTest can be annotated as throws and async.
-        // Mark your test throws to produce an unexpected failure when your test encounters an uncaught error.
-        // Mark your test async to allow awaiting for asynchronous code to complete. Check the results with assertions afterwards.
-        // XCTest Documentation
-        // https://developer.apple.com/documentation/xctest
-    }
-
     func testWCDBPersistsProviderConfigurationWithoutAPIKey() throws {
         let id = UUID().uuidString
         let provider = ProviderRecord(
@@ -72,7 +54,11 @@ final class RikkarsiOSTests: XCTestCase {
         XCTAssertEqual(try AppDatabase.shared.memoryTableDocument(id: documentID, includeDeleted: true)?.revision, 3)
         try AppDatabase.shared.setMemoryTableDocumentDeleted(false, id: documentID)
         XCTAssertFalse(try XCTUnwrap(AppDatabase.shared.memoryTableDocument(id: documentID)).isDeleted)
+        let history = try AppDatabase.shared.memoryRevisions(documentID)
+        XCTAssertEqual(history.map(\.revision),[4,3,2,1])
+        XCTAssertEqual(history.last?.payloadJSON,first.payloadJSON)
         try AppDatabase.shared.deleteMemoryTableTemplate(id: templateID)
+        XCTAssertTrue(try AppDatabase.shared.memoryRevisions(documentID).isEmpty)
     }
 
     func testConversationSummaryIsStoredAndReplacedByConversationID() throws {
@@ -215,6 +201,7 @@ final class RikkarsiOSTests: XCTestCase {
         try AppDatabase.shared.deleteConversation(id: id)
     }
 
+    @MainActor
     func testStoredImagePayloadBuildsOpenAICompatibleMultimodalContent() throws {
         let payload = StoredChatPayload(format: "rikkars-chat-v1", text: "Describe this", imageJPEGBase64: ["aGVsbG8="])
         let data = try JSONEncoder().encode(payload)
@@ -255,6 +242,8 @@ final class RikkarsiOSTests: XCTestCase {
 
     func testMarkdownRendererStylesInlineCodeAndLinks() throws {
         let rendered = MarkdownMessageRenderer.render("**bold** and `code` [link](https://example.com)", baseFont: .preferredFont(forTextStyle: .body), textColor: .label)
+        let list = MarkdownMessageRenderer.render("# Title\n\nOne\n\n- two\n- three",baseFont:.systemFont(ofSize:16),textColor:.label)
+        XCTAssertEqual(list.string,"Title\nOne\n• two\n• three")
         XCTAssertTrue(rendered.string.contains("bold"))
         XCTAssertTrue(rendered.string.contains("code"))
         XCTAssertTrue(rendered.string.contains("link"))
@@ -392,11 +381,478 @@ final class RikkarsiOSTests: XCTestCase {
         [view] + view.subviews.flatMap { descendants(of: $0) }
     }
 
-    func testPerformanceExample() throws {
-        // This is an example of a performance test case.
-        self.measure {
-            // Put the code you want to measure the time of here.
+    @MainActor
+    func testCompressionPolicyThresholdAndFailureCooldown() {
+        var assistant = AssistantRecord(id:"s",name:"a",providerID:"p",systemPrompt:"",temperature:nil,topP:nil,contextMessageLimit:0,isArchived:false,autoCompress:true,compressionThreshold:8000,compressionKeep:2)
+        var policy = CompressionPolicy()
+        XCTAssertFalse(policy.shouldRun(assistant,estimate:7999,count:20,fingerprint:"old"))
+        XCTAssertTrue(policy.shouldRun(assistant,estimate:8000,count:21,fingerprint:"one"))
+        XCTAssertFalse(policy.shouldRun(assistant,estimate:8000,count:21,fingerprint:"one"))
+        policy.failed(count:21)
+        XCTAssertFalse(policy.shouldRun(assistant,estimate:8000,count:24,fingerprint:"two"))
+        XCTAssertTrue(policy.shouldRun(assistant,estimate:8000,count:25,fingerprint:"three"))
+        XCTAssertFalse(policy.shouldRun(assistant,estimate:6000,count:30,fingerprint:"four"))
+        XCTAssertTrue(policy.armed)
+        assistant.autoCompress = false
+        XCTAssertFalse(policy.shouldRun(assistant,estimate:12000,count:31,fingerprint:"five"))
+    }
+
+    @MainActor
+    func testCompressionKeepsUserPromptAndUsesSummary() async throws {
+        let db = AppDatabase.shared
+        let p = ProviderRecord(id:UUID().uuidString,name:"local",baseURL:"https://chat-test.invalid/success/v1",model:"demo",createdAt:1)
+        let a = AssistantRecord(id:UUID().uuidString,name:"demo",providerID:p.id,systemPrompt:"",temperature:nil,topP:nil,contextMessageLimit:0,isArchived:false,autoCompress:true,compressionThreshold:100,compressionKeep:1,compressionTarget:40)
+        let thread = ConversationRecord(id:UUID().uuidString,title:"demo",providerID:p.id,createdAt:1)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ChatStubURLProtocol.self]
+        let session = URLSession(configuration:config)
+        let override = ModelPurpose.compression.provider
+        defer {
+            session.invalidateAndCancel()
+            ModelPurpose.compression.provider = override
+            try? db.deleteConversation(id:thread.id)
+            try? db.deleteProvider(id:p.id)
         }
+        try db.save(p)
+        try db.save(thread)
+        ModelPurpose.compression.provider = p
+        let chat = ChatViewController(conversation:thread,provider:p,assistant:a,client:OpenAICompatibleClient(session:session))
+        chat.loadViewIfNeeded()
+        chat.cachedMessages = [
+            MessageRecord(id:"x",conversationID:thread.id,role:"user",content:String(repeating:"第一条消息",count:50),createdAt:2),
+            MessageRecord(id:"y",conversationID:thread.id,role:"assistant",content:"回答",createdAt:3),
+            MessageRecord(id:"z",conversationID:thread.id,role:"user",content:"接下来的问题",createdAt:4)
+        ]
+        let summary = try await chat.compressAutomatically(previous:nil,context:"")
+        XCTAssertEqual(summary?.coveredThrough,3)
+        XCTAssertEqual(summary?.summary,"本地测试回复")
+        XCTAssertEqual(chat.visibleTurns(chat.cachedMessages,summary:summary).compactMap { $0.content as? String },["接下来的问题"])
+        XCTAssertFalse(chat.isCompressingContext)
+    }
+
+    @MainActor
+    func testMessageTemplateKeepsToolAndSystemMessagesUntouched() throws {
+        let p = ProviderRecord(id:"p",name:"test",baseURL:"https://mock.invalid/v1",model:"selected",createdAt:1)
+        let a = AssistantRecord(id:"a",name:"writer",providerID:p.id,systemPrompt:"",temperature:nil,topP:nil,contextMessageLimit:0,isArchived:false,messageTemplate:"[{{ role }}] {{ message }} {{model_id}}")
+        let vars = PromptVariables(provider:p,assistant:a)
+        let user = MessageRecord(id:"x",conversationID:"c",role:"user",content:"hello",createdAt:2)
+        XCTAssertEqual(vars.apply(to:OpenAICompatibleClient.storedTurn(user)).content as? String,"[user] hello selected")
+        XCTAssertEqual(vars.apply(to:ChatTurn(role:"system",content:"rule")).content as? String,"rule")
+        XCTAssertEqual(vars.apply(to:ChatTurn(role:"tool",content:"result",sentAt:2)).content as? String,"result")
+    }
+
+    @MainActor
+    func testAndroidZipImportFromRoomSnapshot() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource:"AndroidSample",withExtension:"zip"))
+        let backup = try AndroidImport.decode(Data(contentsOf:url))
+        XCTAssertEqual(backup.providers.count,1)
+        XCTAssertEqual(backup.providers.first?.baseURL,"https://demo.invalid/v1")
+        XCTAssertFalse(String(decoding:try JSONEncoder().encode(backup),as:UTF8.self).contains("omitted"))
+        let a = try XCTUnwrap(backup.assistants.first)
+        XCTAssertEqual(a.streamOutput,false)
+        XCTAssertEqual(a.preferredModel,"demo-chat")
+        XCTAssertEqual(backup.memories.first?.scopeID,a.id)
+        let thread = try XCTUnwrap(backup.threads.first)
+        XCTAssertEqual(thread.assistantID,a.id)
+        XCTAssertEqual(thread.metadata?.folderName,"收藏夹")
+        XCTAssertEqual(thread.tags,["测试"])
+        XCTAssertEqual(thread.pinned,true)
+        XCTAssertEqual(thread.messages.map(\.content),["请改写","第二版"])
+        let last = try XCTUnwrap(thread.messages.last)
+        var info = try XCTUnwrap(thread.info[last.id])
+        XCTAssertTrue(info.favorite)
+        XCTAssertEqual(info.reasoning,"推理")
+        XCTAssertEqual(info.tokens,41)
+        XCTAssertEqual(info.translation,"second")
+        XCTAssertEqual(info.selectVersion(offset:-1),"第一版")
+        XCTAssertNil(info.tokens)
+    }
+
+    @MainActor
+    func testAndroidZipRejectsTruncatedAndDamagedEntries() throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"AndroidSample",withExtension:"zip"))
+        var data = try Data(contentsOf:url)
+        for count in [0,12,24,data.count-10] {
+            XCTAssertThrowsError(try AndroidImport.decode(Data(data.prefix(count))))
+        }
+        let central = try XCTUnwrap(data.range(of:Data([0x50,0x4b,0x01,0x02])))
+        data[central.lowerBound+16] ^= 1
+        XCTAssertThrowsError(try AndroidImport.decode(data))
+    }
+
+    @MainActor
+    func testAndroidProviderCodeExchange() throws {
+        let provider = ProviderRecord(id:UUID().uuidString,name:"local",baseURL:"https://mock.invalid/v1?extra=test",model:"primary",createdAt:0,apiType:"claude")
+        var transfer = ProviderTransferItem(provider)
+        transfer.tags = ["内部"]
+        transfer.models = ["primary","alternate"]
+        let code = try transfer.androidCode()
+        XCTAssertTrue(code.hasPrefix("ai-provider:v1:"))
+        let imported = try XCTUnwrap(ProviderTransferDocument.decode(Data(code.utf8)).providers.first)
+        XCTAssertEqual(imported.provider.api,.claude)
+        XCTAssertEqual(imported.provider.baseURL,"https://mock.invalid/v1")
+        XCTAssertEqual(imported.tags,["内部"])
+        XCTAssertEqual(imported.models,["primary","alternate"])
+        XCTAssertNotEqual(imported.provider.id,provider.id)
+    }
+
+    @MainActor
+    func testGalleryMetadataFavoriteAndTrash() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        var library = try StudioLibrary(root:root)
+        let data = try XCTUnwrap(UIImage(systemName:"photo")?.pngData())
+        _ = try library.add(data,prompt:"春天",model:"image")
+        let item = try XCTUnwrap(library.entries.first)
+        try library.update(item) { $0.favorite = true; $0.deleted = true }
+        var loaded = try StudioLibrary(root:root)
+        XCTAssertEqual(loaded.entries.first?.prompt,"春天")
+        XCTAssertTrue(loaded.entries.first?.favorite == true)
+        XCTAssertTrue(loaded.entries.first?.deleted == true)
+        try loaded.update(item) { $0.deleted = false }
+        try loaded.clearTrash()
+        XCTAssertEqual(loaded.entries.count,1)
+        try loaded.update(item) { $0.deleted = true }
+        try loaded.clearTrash()
+        XCTAssertTrue(try StudioLibrary(root:root).entries.isEmpty)
+    }
+
+    @MainActor
+    func testInlineMediaOnlyReachesGoogle() throws {
+        let item = InlineMedia(name:"sample.mp4",mime:"video/mp4",data:Data([1,2,3]))
+        let stored = StoredChatPayload(format:"rikkars-chat-v1",text:"test",imageJPEGBase64:[],media:[item])
+        let copy = try JSONDecoder().decode(StoredChatPayload.self,from:JSONEncoder().encode(stored))
+        XCTAssertTrue(copy.displayText.contains("sample.mp4"))
+        let turns = [ChatTurn(role:"user",content:copy.requestContent)]
+        var record = ProviderRecord(id:"test",name:"test",baseURL:"https://sample.invalid/v1",model:"mock",createdAt:0)
+        for api in ProviderProtocol.allCases {
+            record.apiType = api.rawValue
+            let body = try OpenAICompatibleClient().requestBody(provider:record,turns:turns)
+            let json = try JSONSerialization.data(withJSONObject:body)
+            XCTAssertEqual(String(decoding:json,as:UTF8.self).contains("inlineData"),api == .google)
+        }
+    }
+
+    @MainActor
+    func testAssistantScopeAndCustomParameters() async throws {
+        let db = AppDatabase.shared
+        let p = ProviderRecord(id:UUID().uuidString,name:"test",baseURL:"https://mock.invalid/v1",model:"base",createdAt:1)
+        let assistant = AssistantRecord(id:UUID().uuidString,name:"example",providerID:p.id,systemPrompt:"",temperature:nil,topP:nil,contextMessageLimit:0,isArchived:false,disabledTools:"skills,agents,calendar,memory,mcp,files")
+        try db.save(p)
+        try db.save(assistant)
+        defer { try? db.deleteAssistant(id:assistant.id); try? db.deleteProvider(id:p.id) }
+        try db.save(ProviderRequestConfigurationRecord(providerID:assistant.requestKey,headersJSON:#"{"X-Test":"assistant"}"#,bodyJSON:#"{"model":"ignored","max_tokens":432}"#))
+        let request = try OpenAICompatibleClient().makeRequest(provider:p,turns:[],assistant:assistant)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(request.httpBody)) as? JSONObject)
+        XCTAssertEqual(payload["model"] as? String,"base")
+        XCTAssertEqual(payload["max_tokens"] as? Int,432)
+        XCTAssertEqual(request.value(forHTTPHeaderField:"X-Test"),"assistant")
+        let tools = await AgentRuntime.buildToolset(assistantID:assistant.id)
+        XCTAssertTrue(tools.context.isEmpty)
+        XCTAssertEqual(tools.tools.map(\.name),["get_time_info","finish_work"])
+    }
+
+    @MainActor
+    func testLocalFormulaAndDiagramRender() async throws {
+        let fence = String(repeating:"\u{60}",count:3)
+        let source = "$$x^2$$\n\n\(fence)mermaid\ngraph LR\n A --> B\n\(fence)"
+        let fallback = UITextView()
+        fallback.text = source
+        let reply = RichReply(source, fontSize:16, fallback:fallback)
+        reply.frame = CGRect(x:0,y:0,width:340,height:420)
+        reply.layoutIfNeeded()
+        try await waitUntil { reply.renderedCount != nil }
+        XCTAssertEqual(reply.renderedCount,2)
+    }
+
+    @MainActor
+    func testSelectedModelsAndAPITypeSurviveStorage() throws {
+        let db = AppDatabase.shared
+        let p = ProviderRecord(id:UUID().uuidString,name:"test",baseURL:"https://mock.invalid/v1",model:"base",createdAt:1,apiType:"google")
+        let record = ConversationRecord(id:UUID().uuidString,title:"标题",providerID:p.id,createdAt:1,selectedModel:"thread-only")
+        let assistant = AssistantRecord(id:UUID().uuidString,name:"a",providerID:p.id,systemPrompt:"test",temperature:nil,topP:nil,contextMessageLimit:0,isArchived:false,preferredModel:"assistant",disabledTools:"files,calendar")
+        defer { try? db.deleteConversation(id:record.id); try? db.deleteProvider(id:p.id); try? db.deleteAssistant(id:assistant.id) }
+        try db.save(p)
+        try db.save(assistant)
+        try db.save(record,assistantID:assistant.id)
+        let saved = try XCTUnwrap(db.conversations().first { $0.id == record.id })
+        let chat = ChatViewController(conversation:saved,provider:p,assistant:assistant)
+        XCTAssertEqual(chat.provider.model,"thread-only")
+        XCTAssertEqual(try db.provider(id:p.id)?.model,"base")
+        XCTAssertEqual(try db.provider(id:p.id)?.api,.google)
+        XCTAssertEqual(try db.assistants().first { $0.id == assistant.id }?.blocked,Set(["files","calendar"]))
+        XCTAssertEqual(ChatPreferences.currentProvider(for:assistant)?.model,"assistant")
+    }
+
+    @MainActor
+    func testMessageMetadataAndSummaryInvalidation() throws {
+        let db = AppDatabase.shared
+        let id = UUID().uuidString
+        defer { try? db.deleteConversation(id:id) }
+        let message = MessageRecord(id:UUID().uuidString,conversationID:id,role:"user",content:"hello",createdAt:2)
+        let thread = ConversationRecord(id:id,title:"test",providerID:"p",createdAt:1,selectedModel:"model")
+        try db.save(thread,appending:message)
+        try db.save(ConversationSummaryRecord(conversationID:id,summary:"summary",coveredThrough:2,updatedAt:3))
+        var info = MessageInfo(model:"A",tokens:42,favorite:true,translation:"译文")
+        try db.storeMessage(message,info:info,replace:true)
+        XCTAssertEqual(try db.conversationSummary(id:id)?.summary,"summary")
+        info.hidden = true
+        try db.storeMessage(message,info:info,replace:true)
+        XCTAssertNil(try db.conversationSummary(id:id))
+        UserDefaults.standard.set("prompt",forKey:"chat.prompt." + id)
+        UserDefaults.standard.set(["标签"],forKey:"tags." + id)
+        let (branch,_) = try db.createConversationBranch(from:id,through:message.id)
+        let copy = try XCTUnwrap(db.messages(for:branch.id).first)
+        XCTAssertEqual(try db.messageInfo(for:branch.id)[copy.id]?.hidden,true)
+        XCTAssertEqual(branch.selectedModel,"model")
+        XCTAssertEqual(ChatPreferences.strings("tags." + branch.id),["标签"])
+        XCTAssertEqual(UserDefaults.standard.string(forKey:"chat.prompt." + branch.id),"prompt")
+        try db.deleteConversation(id:branch.id)
+        XCTAssertNil(UserDefaults.standard.object(forKey:"chat.prompt." + branch.id))
+        XCTAssertTrue(try db.messageInfo(for:branch.id).isEmpty)
+    }
+
+    @MainActor
+    func testVersionChangeRestoresMetadata() throws {
+        var info = MessageInfo(model:"first",reasoning:"one",tokens:2,alternatives:["A","B"],translation:"甲")
+        info.snapshot()
+        info.selectedIndex = 1
+        info.model = "second"
+        info.reasoning = "two"
+        info.tokens = 9
+        info.translation = nil
+        var saved = try JSONDecoder().decode(MessageInfo.self,from:JSONEncoder().encode(info))
+        XCTAssertEqual(saved.selectVersion(offset:-1),"A")
+        XCTAssertEqual(saved.model,"first")
+        XCTAssertEqual(saved.translation,"甲")
+        XCTAssertEqual(saved.tokens,2)
+        XCTAssertEqual(saved.selectVersion(offset:1),"B")
+        XCTAssertEqual(saved.reasoning,"two")
+        XCTAssertNil(saved.translation)
+    }
+
+    @MainActor
+    func testCorruptBackupRollsBackAndExistingDataIsPreserved() throws {
+        let db = AppDatabase.shared
+        let id = UUID().uuidString
+        let p = ProviderRecord(id:UUID().uuidString,name:"name",baseURL:"https://mock.invalid/v1",model:"model",createdAt:1)
+        let thread = ConversationRecord(id:id,title:"title",providerID:p.id,createdAt:2)
+        defer { try? db.deleteConversation(id:id); try? db.deleteProvider(id:p.id) }
+        func make(_ threadID:String) -> ChatBackup {
+            let message = MessageRecord(id:UUID().uuidString,conversationID:threadID,role:"user",content:"test",createdAt:3)
+            return ChatBackup(format:"rikkars-ios-1",providers:[p],assistants:[],threads:[ChatBackup.Thread(conversation:thread,assistantID:nil,metadata:nil,messages:[message],info:[:],tags:[],prompt:nil)],skills:[],memories:[])
+        }
+        XCTAssertThrowsError(try db.restore(make("unrelated")))
+        XCTAssertNil(try db.provider(id:p.id))
+        var original = p
+        original.name = "keep"
+        try db.save(original)
+        XCTAssertEqual(try db.restore(make(id)),1)
+        XCTAssertEqual(try db.restore(make(id)),0)
+        XCTAssertEqual(try db.messages(for:id).count,1)
+        XCTAssertEqual(try db.provider(id:p.id)?.name,"keep")
+    }
+
+    @MainActor
+    func testClaudeAndGoogleMultimodalRequests() throws {
+        let base = "https://mock.invalid/v1"
+        let image = StoredChatPayload(format:"rikkars-chat-v1",text:"describe",imageJPEGBase64:["YWJj"])
+        let call = OpenAIToolCall(id:"abc",function:.init(name:"lookup",arguments:"{}"),thoughtSignature:"signature")
+        let turns = [ChatTurn(role:"system",content:"rule"), ChatTurn(role:"user",content:image.requestContent),
+                     ChatTurn(role:"assistant",content:"",toolCalls:[call]),ChatTurn(role:"tool",content:"ok",name:"lookup",toolCallID:"abc")]
+        for api in [ProviderProtocol.claude,.google] {
+            let endpoint = try api.endpoint(base,model:"sample")
+            let google = api == .google
+            XCTAssertEqual(endpoint.absoluteString,base + (google ? "/models/sample:streamGenerateContent?alt=sse":"/messages"))
+            let body = try api.body(model:"sample",turns:turns,assistant:nil,tools:[],reasoning:nil,search:false,custom:["model":"ignored"])
+            XCTAssertTrue(JSONSerialization.isValidJSONObject(body))
+            let list = try XCTUnwrap(body[google ? "contents":"messages"] as? [JSONObject])
+            XCTAssertEqual(list.count,3)
+            let key = google ? "parts":"content"
+            let parts = try XCTUnwrap(list[0][key] as? [JSONObject])
+            XCTAssertEqual(parts.count,2)
+            XCTAssertEqual((parts[1][google ? "inlineData":"source"] as? JSONObject)?["data"] as? String,"YWJj")
+            let tool = try XCTUnwrap((list[1][key] as? [JSONObject])?.first)
+            if google {
+                XCTAssertEqual(tool["thoughtSignature"] as? String,"signature")
+                XCTAssertNil(body["model"])
+            } else {
+                XCTAssertEqual(tool["type"] as? String,"tool_use")
+                XCTAssertEqual(body["system"] as? String,"rule")
+                XCTAssertEqual(body["model"] as? String,"sample")
+            }
+        }
+        XCTAssertEqual(ProviderProtocol.google.models(["models":[["name":"models/abc"]]]),["abc"])
+    }
+
+    @MainActor
+    func testNativeProviderStreamsAndToolFragments() throws {
+        var claude = CompletionStream(.claude)
+        let events: [JSONObject] = [
+            ["type":"message_start","message":["model":"model-a","usage":["input_tokens":10]]],
+            ["type":"content_block_delta","delta":["thinking":"reason"]],
+            ["type":"content_block_delta","delta":["text":"hello"]],
+            ["type":"content_block_start","index":1,"content_block":["type":"tool_use","id":"x","name":"lookup"]],
+            ["type":"content_block_delta","index":1,"delta":["partial_json":"{\"x\":"]],
+            ["type":"content_block_delta","index":1,"delta":["partial_json":"1}"]],
+            ["type":"message_delta","usage":["output_tokens":4]]
+        ]
+        var text = ""
+        var thought = ""
+        for event in events { try claude.receive(event,onReasoning:{thought += $0}) {text += $0} }
+        let result = try claude.finish()
+        XCTAssertEqual(result.text,text)
+        XCTAssertEqual(thought,"reason")
+        XCTAssertEqual(result.toolCalls.first?.function.arguments,"{\"x\":1}")
+        XCTAssertEqual(result.tokens,14)
+        XCTAssertEqual(result.model,"model-a")
+        var google = CompletionStream(.google)
+        let parts: [JSONObject] = [["thought":true,"text":"think"],["text":"答复"],["functionCall":["name":"lookup","args":["id":3]],"thoughtSignature":"sig"]]
+        try google.receive(["modelVersion":"model-b","usageMetadata":["totalTokenCount":20],"candidates":[["content":["parts":parts]]]],onReasoning:nil) { _ in }
+        let gemini = try google.finish()
+        XCTAssertEqual(gemini.text,"答复")
+        XCTAssertEqual(gemini.reasoning,"think")
+        XCTAssertEqual(gemini.tokens,20)
+        XCTAssertEqual(gemini.toolCalls.first?.thoughtSignature,"sig")
+        var open = CompletionStream(.openAI)
+        try open.receive(["choices":[["delta":["reasoning_content":"过程","content":"回答"]]],"model":"m"],onReasoning:nil) { _ in }
+        try open.receive(["usage":["total_tokens":7]],onReasoning:nil) { _ in }
+        let output = try open.finish()
+        XCTAssertEqual(output.model,"m")
+        XCTAssertEqual(output.reasoning,"过程")
+        XCTAssertEqual(output.text,"回答")
+        XCTAssertEqual(output.tokens,7)
+    }
+
+    @MainActor
+    func testQueuedTurnsDoNotReplaceDraft() async throws {
+        let db = AppDatabase.shared
+        let p = ProviderRecord(id:UUID().uuidString,name:"mock",baseURL:"https://chat-test.invalid/success/v1",model:"mock",createdAt:1)
+        let thread = ConversationRecord(id:UUID().uuidString,title:"test",providerID:p.id,createdAt:2)
+        try db.save(p)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ChatStubURLProtocol.self]
+        let session = URLSession(configuration:config)
+        defer { session.invalidateAndCancel();try? db.deleteConversation(id:thread.id);try? db.deleteProvider(id:p.id) }
+        let chat = ChatViewController(conversation:thread,provider:p,client:OpenAICompatibleClient(session:session))
+        chat.loadViewIfNeeded()
+        chat.inputViewBox.text = "first"
+        chat.send()
+        chat.inputViewBox.text = "second"
+        chat.enqueue()
+        chat.inputViewBox.text = "third"
+        chat.enqueue()
+        chat.inputViewBox.text = "draft"
+        try await waitUntil { chat.queue.isEmpty && !chat.busy }
+        let saved = try db.messages(for:thread.id)
+        XCTAssertEqual(saved.filter { $0.role == "user" }.map(\.content),["first","second","third"])
+        XCTAssertEqual(saved.filter { $0.role == "assistant" }.count,3)
+        XCTAssertEqual(chat.inputViewBox.text,"draft")
+    }
+
+    @MainActor
+    func testHiddenMessagesExcludedAndContextLimitKeepsToolPair() throws {
+        let p = ProviderRecord(id:"p",name:"test",baseURL:"https://mock.invalid/v1",model:"m",createdAt:1)
+        let thread = ConversationRecord(id:UUID().uuidString,title:"test",providerID:p.id,createdAt:1)
+        let chat = ChatViewController(conversation:thread,provider:p)
+        chat.infoByID["private"] = MessageInfo(hidden:true)
+        let messages = ["first","private","last"].enumerated().map { i,content in MessageRecord(id:content,conversationID:thread.id,role:"user",content:content,createdAt:Double(i)) }
+        XCTAssertEqual(chat.visibleTurns(messages,summary:nil).compactMap { $0.content as? String },["first","last"])
+        let assistant = AssistantRecord(id:"a",name:"a",providerID:p.id,systemPrompt:"rule",temperature:nil,topP:nil,contextMessageLimit:1,isArchived:false)
+        let call = OpenAIToolCall(id:"call",function:.init(name:"lookup",arguments:"{}"))
+        let body = try chat.client.requestBody(provider:p,turns:[ChatTurn(role:"user",content:"older"),ChatTurn(role:"assistant",content:"",toolCalls:[call]),ChatTurn(role:"tool",content:"result",toolCallID:"call")],assistant:assistant)
+        XCTAssertEqual((body["messages"] as? [JSONObject])?.compactMap { $0["role"] as? String },["system","assistant","tool"])
+    }
+
+    @MainActor
+    func testAssistantTagAndStreamSettingsPersist() throws {
+        let db = AppDatabase.shared
+        let a = AssistantRecord(id:UUID().uuidString,name:"writer",providerID:"",systemPrompt:"",temperature:nil,topP:nil,contextMessageLimit:0,isArchived:false,streamOutput:false,maxTokens:732,tagNames:"写作, 工作，写作")
+        defer { try? db.deleteAssistant(id:a.id) }
+        try db.save(a)
+        let stored = try XCTUnwrap(db.assistants().first { $0.id == a.id })
+        XCTAssertEqual(stored.tags,["写作","工作"])
+        XCTAssertEqual(stored.streamOutput,false)
+        XCTAssertEqual(stored.maxTokens,732)
+    }
+
+    @MainActor
+    func testNonStreamingRepliesAndPromptVariables() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ChatStubURLProtocol.self]
+        let session = URLSession(configuration:configuration)
+        defer { session.invalidateAndCancel() }
+        let client = OpenAICompatibleClient(session:session)
+        for api in ProviderProtocol.allCases {
+            let p = ProviderRecord(id:UUID().uuidString,name:"stub",baseURL:"https://chat-test.invalid/json/v1",model:"default",createdAt:1,apiType:api.rawValue)
+            let assistant = AssistantRecord(id:UUID().uuidString,name:"助手",providerID:p.id,systemPrompt:"{{char}} {MODEL_ID}",temperature:nil,topP:nil,contextMessageLimit:0,isArchived:false,streamOutput:false,maxTokens:300)
+            let turns = [ChatTurn(role:"user",content:"{{model_name}} {other}")]
+            let req = try client.makeRequest(provider:p,turns:turns,assistant:assistant,selectedModel:"chosen")
+            XCTAssertEqual(req.value(forHTTPHeaderField:"Accept"),"application/json")
+            let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(req.httpBody)) as? JSONObject)
+            let raw = String(decoding:try XCTUnwrap(req.httpBody),as:UTF8.self)
+            XCTAssertTrue(raw.contains("助手 chosen"))
+            XCTAssertTrue(raw.contains("chosen {other}"))
+            if api == .google {
+                XCTAssertEqual(req.url?.path,"/json/v1/models/chosen:generateContent")
+                XCTAssertNil(req.url?.query)
+                XCTAssertEqual((body["generationConfig"] as? JSONObject)?["maxOutputTokens"] as? Int,300)
+            } else {
+                XCTAssertEqual(body["stream"] as? Bool,false)
+                XCTAssertEqual(body["max_tokens"] as? Int,300)
+            }
+            var text = ""
+            let reply = try await client.stream(provider:p,turns:turns,assistant:assistant,selectedModel:"chosen") { text += $0 }
+            XCTAssertEqual(text,"答复")
+            XCTAssertEqual(reply.text,text)
+            XCTAssertEqual(reply.tokens,15)
+        }
+    }
+
+    @MainActor
+    func testSignedClaudeThinkingSurvivesToolCallStorage() throws {
+        var parser = CompletionStream(.claude)
+        let events:[JSONObject] = [
+            ["type":"content_block_start","index":0,"content_block":["type":"thinking","thinking":""]],
+            ["type":"content_block_delta","index":0,"delta":["thinking":"分析"]],
+            ["type":"content_block_delta","index":0,"delta":["signature":"abc"]],
+            ["type":"content_block_start","index":1,"content_block":["type":"tool_use","name":"test","id":"tool-1"]]
+        ]
+        for event in events { try parser.receive(event,onReasoning:nil) { _ in } }
+        let result = try parser.finish()
+        let payload = StoredAgentToolCallsPayload(format:"rikkars-tool-calls-v1",text:result.text,toolCalls:result.toolCalls,signedThinking:result.signedThinking)
+        let message = MessageRecord(id:"m",conversationID:"c",role:"assistant",content:String(decoding:try JSONEncoder().encode(payload),as:UTF8.self),createdAt:1)
+        let body = try ProviderProtocol.claude.body(model:"m",turns:[OpenAICompatibleClient.storedTurn(message)],assistant:nil,tools:[],reasoning:"high",search:false,custom:[:])
+        let messages = try XCTUnwrap(body["messages"] as? [JSONObject])
+        let blocks = try XCTUnwrap(messages.first?["content"] as? [JSONObject])
+        XCTAssertEqual(blocks.first?["signature"] as? String,"abc")
+        XCTAssertEqual(blocks.first?["thinking"] as? String,"分析")
+        XCTAssertEqual(blocks.last?["type"] as? String,"tool_use")
+    }
+
+    @MainActor
+    func testRestoredProviderGetsNewIdentityAndKeepsThreadLink() throws {
+        let db = AppDatabase.shared
+        let p = ProviderRecord(id:UUID().uuidString,name:"sample",baseURL:"https://example.invalid/v1?param=discard",model:"m",createdAt:3)
+        let a = AssistantRecord(id:UUID().uuidString,name:"assistant",providerID:p.id,systemPrompt:"",temperature:nil,topP:nil,contextMessageLimit:0,isArchived:false)
+        let thread = ConversationRecord(id:UUID().uuidString,title:"test",providerID:p.id,createdAt:1)
+        let backup = ChatBackup(format:"rikkars-ios-1",providers:[p],assistants:[a],threads:[ChatBackup.Thread(conversation:thread,assistantID:a.id,metadata:nil,messages:[],info:[:],tags:[],prompt:nil)],skills:[],memories:[])
+        let before = try db.providers().count
+        let original = UserDefaults.standard.dictionary(forKey:"backup.providers")
+        defer {
+            let id = try? db.assistants().first { $0.id == a.id }?.providerID
+            try? db.deleteConversation(id:thread.id)
+            try? db.deleteAssistant(id:a.id)
+            if let id { try? db.deleteProvider(id:id) }
+            UserDefaults.standard.set(original,forKey:"backup.providers")
+        }
+        XCTAssertEqual(try db.restore(backup),1)
+        XCTAssertEqual(try db.restore(backup),0)
+        XCTAssertEqual(try db.providers().count,before+1)
+        let imported = try XCTUnwrap(db.conversations().first { $0.id == thread.id })
+        XCTAssertNotEqual(imported.providerID,p.id)
+        XCTAssertEqual(try db.assistants().first { $0.id == a.id }?.providerID,imported.providerID)
+        XCTAssertEqual(try db.provider(id:imported.providerID)?.baseURL,"https://example.invalid/v1")
     }
 
 }
@@ -407,8 +863,21 @@ private final class ChatStubURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"]) else { return }
+        guard let url = request.url else { return }
+        if url.path.contains("/json/") {
+            let content: JSONObject
+            if url.path.hasSuffix("/messages") {
+                content = ["type":"message","content":[["type":"text","text":"答复"]],"usage":["input_tokens":10,"output_tokens":5]]
+            } else if url.path.hasSuffix(":generateContent") {
+                content = ["candidates":[["content":["parts":[["text":"答复"]]]]],"usageMetadata":["totalTokenCount":15]]
+            } else { content = ["choices":[["message":["content":"答复"]]],"usage":["total_tokens":15]] }
+            let response = HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:["Content-Type":"application/json"])!
+            client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+            client?.urlProtocol(self,didLoad:try! JSONSerialization.data(withJSONObject:content,options:.prettyPrinted))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"]) else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         if url.path.contains("/waiting/") { return }
         let delta: [String: Any]

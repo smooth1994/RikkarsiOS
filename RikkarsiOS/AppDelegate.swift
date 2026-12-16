@@ -6,7 +6,9 @@
 //
 
 import UIKit
+import UserNotifications
 import IQKeyboardManagerSwift
+import IQKeyboardToolbarManager
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -14,9 +16,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
         IQKeyboardManager.shared.isEnabled = true
         IQKeyboardManager.shared.keyboardDistance = 12
-        IQKeyboardManager.shared.enableAutoToolbar = true
+        IQKeyboardToolbarManager.shared.isEnabled = true
+        IQKeyboardToolbarManager.shared.disabledToolbarClasses += [ChatViewController.self, GlobalSearchViewController.self, ModelPicker.self, ImageGenerationViewController.self]
         if !IQKeyboardManager.shared.disabledDistanceHandlingClasses.contains(where: { $0 == ChatViewController.self }) {
             IQKeyboardManager.shared.disabledDistanceHandlingClasses.append(ChatViewController.self)
         }

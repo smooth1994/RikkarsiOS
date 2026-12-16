@@ -13,21 +13,27 @@ enum AgentRuntime {
     private static let maximumToolResultCharacters = 24_000
     private static let maximumWorkspaceReadBytes = 1_500_000
 
-    static func buildToolset(assistantID: String?) async -> AgentToolset {
+    static func buildToolset(assistantID: String?, conversationID: String? = nil, enableTools: Bool = true) async -> AgentToolset {
         let database = AppDatabase.shared
-        let skills = (try? database.skills(scope: "global").filter(\.isEnabled)) ?? []
-        let memories = (try? database.memories(includeArchived: false).filter {
+        let disabled = (try? database.assistants().first { $0.id == assistantID }?.disabledTools)?.split(separator: ",").map(String.init) ?? []
+        let workspace = conversationID.flatMap { UserDefaults.standard.string(forKey: "chat.workspace." + $0) }
+        let excludedServers = (conversationID.map { ChatPreferences.strings("chat.mcp." + $0) } ?? []) + disabled.filter { $0.hasPrefix("server.") }.map { String($0.dropFirst(7)) }
+        let skills = disabled.contains("skills") ? [] : (try? database.skills(scope: "global").filter(\.isEnabled)) ?? []
+        let memories = disabled.contains("memory") ? [] : (try? database.memories(includeArchived: false).filter {
             $0.scope == "global" || ($0.scope == "assistant" && $0.scopeID == (assistantID ?? ""))
         }.prefix(20)) ?? []
-        let memoryTemplates = (try? database.memoryTableTemplates(includeAssistant: assistantID)) ?? []
-        let workspaces = (try? database.workspaces()) ?? []
-        let providers = (try? database.providers()) ?? []
+        let memoryTemplates = disabled.contains("memory") ? [] : (try? database.memoryTableTemplates(includeAssistant: assistantID)) ?? []
+        let workspaces = disabled.contains("files") ? [] : ((try? database.workspaces()) ?? []).filter { workspace == nil || workspace == $0.id }
+        let providers = (try? ChatPreferences.providers()) ?? []
         let providerIDs = Set(providers.map(\.id))
         let subagents = ((try? database.assistants()) ?? []).filter {
-            !$0.isArchived && $0.id != assistantID && providerIDs.contains($0.providerID)
+            !disabled.contains("agents") && !disabled.contains("agent." + $0.id) && !$0.isArchived && $0.id != assistantID && providerIDs.contains($0.providerID)
         }
 
         var contextParts: [String] = []
+        if !enableTools {
+            return AgentToolset(tools:[],context:memories.map { String($0.content.prefix(700)) }.joined(separator:"\n"))
+        }
         if !skills.isEmpty {
             contextParts.append("Available skills. Call use_skill to load instructions relevant to the user's request.\n" +
                 skills.map { "- \($0.name): \($0.descriptionText)" }.joined(separator: "\n"))
@@ -52,12 +58,12 @@ enum AgentRuntime {
         var tools: [AgentToolDefinition] = [timeTool()]
         tools.append(finishWorkTool())
         if !skills.isEmpty { tools.append(skillTool(skills: skills)) }
-        if !memories.isEmpty || assistantID != nil { tools += memoryTools(assistantID: assistantID) }
+        if !disabled.contains("memory") && (!memories.isEmpty || assistantID != nil) { tools += memoryTools(assistantID: assistantID) }
         if !memoryTemplates.isEmpty { tools += memoryTableTools(templates: memoryTemplates, assistantID: assistantID) }
         if !workspaces.isEmpty { tools += workspaceTools(workspaces: workspaces) }
         if !subagents.isEmpty { tools += subagentTools(subagents) }
-        tools += calendarTools()
-        tools += await mcpTools()
+        if !disabled.contains("calendar") { tools += calendarTools() }
+        if !disabled.contains("mcp") { tools += await mcpTools(excluding: excludedServers) }
         return AgentToolset(tools: tools, context: contextParts.joined(separator: "\n\n"))
     }
 
@@ -197,7 +203,7 @@ enum AgentRuntime {
     }
 
     private static func subagentTools(_ assistants: [AssistantRecord]) -> [AgentToolDefinition] {
-        let providers = (try? AppDatabase.shared.providers()) ?? []
+        let providers = (try? ChatPreferences.providers()) ?? []
         let providerByID = Dictionary(uniqueKeysWithValues: providers.map { ($0.id, $0) })
         let assistantByID = Dictionary(uniqueKeysWithValues: assistants.map { ($0.id, $0) })
         let ids = assistants.map(\.id).sorted()
@@ -218,6 +224,7 @@ enum AgentRuntime {
                 turns: [ChatTurn(role: "user", content: task)],
                 assistant: assistant,
                 additionalSystemContext: "You are completing a delegated subtask. Work only from the task and your own instructions. Do not ask the user questions. Return a concise report with findings and any limitations.",
+                selectedModel: assistant.preferredModel,
                 onDelta: { report += $0 }
             )
             guard response.toolCalls.isEmpty, !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -317,8 +324,8 @@ enum AgentRuntime {
         return [query, create]
     }
 
-    private static func mcpTools() async -> [AgentToolDefinition] {
-        let servers = (try? AppDatabase.shared.mcpServers().filter(\.enabled)) ?? []
+    private static func mcpTools(excluding: [String]) async -> [AgentToolDefinition] {
+        let servers = (try? AppDatabase.shared.mcpServers().filter { $0.enabled && !excluding.contains($0.id) }) ?? []
         var result: [AgentToolDefinition] = []
         for server in servers {
             do {

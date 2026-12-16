@@ -1,53 +1,115 @@
-# RikkaRs iOS 迁移清单
+# RikkaRs iOS 重建与验收记录
 
-## 目标
+更新于 2026 年 12 月 16 日。对照 Android 工作树的 Compose 页面、中文资源、请求处理和 Room 实体。参考提交为 b915f76。iOS 旧版源码保留在本地分支 backup/before-android-rebuild-4434695。该分支只保存源码，不含用户数据。
 
-在现有空白 iOS 工程中，以 Swift、UIKit、SnapKit 和 WCDB.swift 重建 RikkaRs 的用户能力。Android 的 Kotlin、Jetpack Compose、Room、PRoot 和 Android 系统 API 仅作为行为参考，不能直接编译复用。iOS 版本应保留核心数据语义和服务协议，并为平台差异提供原生交互。
+## 运行与检查
 
-## 当前实现进度
+使用 Xcode 打开 [RikkarsiOS.xcworkspace](RikkarsiOS.xcworkspace)，选择 RikkarsiOS scheme。最低部署版本为 iOS 17.0。Swift、UIKit、SnapKit、WCDB.swift 和 IQKeyboardManagerSwift 通过现有工程与 CocoaPods 配置运行。聊天页使用系统键盘布局引导，避免输入框被重复抬升。
 
-- 最低部署版本为 iOS 17.0。使用 CocoaPods 接入 SnapKit 与 WCDB.swift，布局采用 UIKit + SnapKit。
-- 已建立对话、会话、助手、设置四个主入口。助手页支持创建、编辑、归档/恢复和删除，并可配置 Provider/模型、系统提示词、温度、Top-p 与上下文消息上限。
-- Provider 支持新增、编辑、删除与列表展示，含自定义 Headers 和请求 Body JSON。API Key 保存于 Keychain。配置支持标签、兼容 `/models` 目录查询、收藏模型浏览/切换/取消收藏、JSON 文件交换及二维码生成/图片识别导入。交换载荷不含 API Key，按 Provider ID 合并。
-- WCDB 保存助手、Provider、会话、会话-助手关联、消息和会话元数据。会话支持重开、重命名、归档/恢复、删除、文件夹创建/筛选/移动/重命名/删除，以及按历史用户消息创建独立分支。删除文件夹会保留会话并移至未分类。新会话首条消息用于生成标题。
-- 对话支持 OpenAI Chat Completions 兼容文本及图片多模态请求、SSE 流式呈现、自定义 Headers/Body 和消息持久化。支持图片、PDF、纯文本、RTF、音频和视频附件。音频和视频会提取音轨并使用 Speech 转写，PDF 无文字层时会调用 Vision OCR，文本内容作为请求上下文。图片内嵌显示并作为图片内容发送。
-- 第 4 阶段已加入基础 Markdown、代码和链接样式、图片附件、OCR、语音输入、音频/视频转写、手动和可选自动 TTS、OpenAI 兼容 `/images/generations` 高级参数、多图生成、本机 PNG 历史浏览/分享和结果收藏。LaTeX 和 Mermaid 仍以可读文本/代码块方式降级显示。
-- 第 2 阶段已覆盖核心会话路径。第 3 阶段已覆盖 Provider 配置、模型目录/收藏、标签、JSON/二维码交换和提示词预设。第 5 阶段已提供可取消 Agent 工具循环、工具预算、授权提示、Skills/记忆/工作区/日历/MCP 工具和 `finish_work`。子代理目前返回一次性文本报告。第 6 阶段已提供普通记忆、结构化记忆、作用域检索、上下文摘要、Skills、Streamable HTTP MCP 和 OAuth 2.1 PKCE 授权。第 7 阶段已提供安全作用域工作区、文本编辑、路径越界防护、基础 Git 状态读取和 EventKit 日历。扩展页另有全局搜索和脱敏诊断入口。
-- 当前自动化验证以 iPhone 17 模拟器（iOS 27.2 runtime）执行。该环境验证 iOS 17.0 deployment target 的编译设置，但未覆盖 iOS 17 runtime。真实 Provider 网络联调、iOS 17 真机、企业签名与分发验证尚未执行。
+1. 启动进入新聊天。点击左下角模型图标，在模型面板右上角配置提供商。也可以从左侧抽屉进入设置和提供商。
+2. 选择 OpenAI 兼容、Claude 或 Google，填写名称、API 根地址、模型 ID 和服务所需的密钥。返回聊天后核对标题下的助手、模型和提供商。已有会话使用自己选定的模型。绑定模型的助手优先使用自己的设置。
+3. 点击加号打开附件和对话工具。左侧抽屉提供历史、搜索、助手、收藏、统计、创作和设置。右侧抽屉提供上下文预览、记忆表、会话提示词、压缩、分支和导出。
+4. 长按模型可调整显示名和能力标签。长按会话可置顶、改名、移入文件夹或归档。消息的更多菜单用于编辑、收藏、隐藏、分享和删除。
 
-## 功能范围与建议顺序
+## 重要差异与数据范围
 
-| 阶段 | Android 能力 | iOS 实现方向 | 主要边界 |
-| --- | --- | --- | --- |
-| 1. 基础设施 | Provider、模型、设置、数据库、日志 | Swift 模块化分层，WCDB.swift 数据库，Keychain 密钥存储，URLSession 网络，统一错误与日志脱敏 | 最低支持 iOS 17.0；数据迁移和凭据策略已开始落地 |
-| 2. 核心对话 | 多 Provider 对话、模型切换、会话归档、文件夹、消息分支、流式响应 | 已实现当前清单的核心路径及对应数据库测试 | 不同 Provider 的请求扩展、工具调用及后台中断恢复仍有限 |
-| 3. 配置与内容 | Provider 自定义 URL/Header/Body、模型列表、标签、收藏、导入导出、提示词预设 | 已实现模型目录/收藏浏览、标签、JSON/二维码交换和预设 | 二维码由用户保存后在文件选择器中导入，载荷超限时改用 JSON 文件 |
-| 4. 富消息与媒体 | Markdown、LaTeX、Mermaid、图片/文件附件、图片生成、TTS | 已实现 Markdown 基础样式、OCR、音视频转写、语音输入、TTS、图片生成高级参数和多图结果 | LaTeX/Mermaid 暂为可读降级显示，未实现同等公式引擎和图表渲染 |
-| 5. Agent 工作流 | 助手基础管理和请求参数已实现；子代理、工具、调用预算、完整 transcript、finish_work | Swift Agent 执行器、工具注册、授权提示、调用预算、Skills/记忆/工作区/MCP/日历工具、可取消任务 | 子代理为一次性报告，未实现 Android 的并发队列、独立预算配置和完整 transcript 浏览；Shell/PRoot 采用安全作用域文件工具替代 |
-| 6. 知识与扩展 | Skills、普通/表格记忆、上下文压缩、MCP OAuth | WCDB 记忆与结构化文档、作用域检索、摘要压缩、Skills、Streamable HTTP MCP、OAuth 2.1 PKCE | 动态客户端注册、刷新令牌、语义向量记忆、每表注入门控、后台恢复仍待补齐 |
-| 7. 工作区与系统集成 | 工作区文件、编辑器、Git、日历/屏幕时间工具、本地 Web UI | Files 文档选择器/安全作用域访问、原生文本编辑器、路径防护、基础 Git 状态、EventKit 日历、全局搜索和诊断 | iOS 没有 Android 屏幕使用时间 API 的通用等价权限；后台本地 Web 服务、任意 Shell、完整 Git diff/提交操作未接入 |
-| 8. 验收与分发 | Android 设置、诊断、备份同步 | 迁移测试、隐私与权限审查、企业签名归档 | 企业签名只影响分发方式，不会解除 iOS 沙盒与 API 限制 |
+- 当前重建覆盖主要操作路径。页面对照表中的文件表示功能落点，多个 Android 页面可能合并到一个 iOS 入口。尚未逐像素验收，也未完成全部工作流。
+- 颜色默认选用 Android 内置樱花粉，可在偏好设置中换成另外六套配色。字体、系统图标、返回手势、键盘、相册与文件选择器使用 iOS 控件。部分二级页面保留了原生列表和弹窗。
+- [请求协议](RikkarsiOS/Features/Providers/ProviderProtocol.swift) 支持三种协议的流式与非流式回复、工具和用量解析。OpenAI 兼容路径采用 Chat Completions。服务端可能自行路由模型，客户端只能记录选择值和服务返回值，无法根据模型自述核实后端。Google 原生搜索与函数工具当前互斥。尚未覆盖 Responses、Vertex 和所有厂商自定义参数。
+- [消息渲染](RikkarsiOS/Features/Chat/RichReply.swift) 在本地加载 KaTeX、Mermaid、Marked 和 DOMPurify。普通文本用原生 Markdown 样式。复杂内容在 WebKit 完成排版前显示文本。长会话会重建消息视图，性能仍需大样本测试。
+- 自动压缩默认关闭。启用后根据估算的文本 Token 数和保留条数决定是否请求压缩模型，长文本可能分段发出多个请求。聊天建议需要单独启用。iOS 只申请有限后台执行时间，授权后可在后台回复完成时发出不带正文的本地通知。
+- 模型 API Key 使用钥匙串。请求头、请求体和聊天内容依旧保存在本机，手动填写的自定义字段可能含敏感信息。提供商二维码使用 Android 的 ai-provider:v1 格式，配置交换不复制密钥或自定义请求头体。URL 的查询、登录信息及片段会被移除。路径或文本本身如含私密数据，请在分享前检查。
 
-## 本轮增量
+## 数据备份与跨平台迁移
 
-- 补完文件夹重命名、删除与会话移至未分类流程，并保留归档状态；数据库测试覆盖文件夹生命周期及会话分支历史隔离。
-- 模型收藏和模型选择分离，新增统一收藏列表。Provider 配置支持二维码生成及从二维码图片导入，密钥不进入交换载荷。
-- 附件扩展为图片、PDF、纯文本、RTF、音频和视频。图片内嵌在历史消息，文档及媒体转写以文本上下文加入对话。PDF 文字抽取限制为 60,000 字符，扫描页 OCR 最多处理 20 页。
-- 增加兼容 OpenAI `/images/generations` 的图片生成页、高级参数、多图结果、本机 PNG 历史列表、收藏与分享。各服务商的接口差异仍需真实联调验证。
-- 扩展页新增 MCP OAuth、全局搜索和脱敏诊断，结构化记忆模板和文档改为多行编辑页面。iPhone 17 模拟器最新 `xcodebuild test` 通过 15 项单元测试和 3 项 UI 测试，`git diff --check` 通过。尚未使用真实 Provider、MCP OAuth 服务或图片服务商测试网络协议。
+从设置进入数据备份。导入会先预览数量并要求确认，已有会话和助手按标识跳过。新增服务地址使用新的本地标识，导入后需要单独配置凭据。
 
-## 首个可验收里程碑
+| 格式 | 支持内容 | 边界 |
+| --- | --- | --- |
+| iOS 本地 JSON | 会话和内嵌附件、消息版本、标签、置顶、摘要、助手、提供商和模型清单、技能、记忆、结构化文档与修订 | 明文文件。排除密钥、自定义请求头体、MCP、工作区授权、独立图库、头像、会话背景和大部分偏好 |
+| [Android ZIP 导入](RikkarsiOS/Core/AndroidImport.swift) | 从 settings.json 读取支持的模型和助手配置。从 rikka_hub.db 读取会话、消息版本、已选版本、思考、翻译、用量、隐藏、收藏、文件夹、标签与普通记忆 | 适用于使用 message_node 表的当前数据库结构。Android 附件和工具内容用文本标记保留。未恢复上传目录、图库、结构化记忆、技能包、外部授权及脚本。只读导入，未实现反向生成 Android 备份 |
+| [ZIP 读取](RikkarsiOS/Core/AndroidArchive.swift) | 读取指定条目并校验 CRC，支持存储和 Deflate | 不支持加密包、ZIP64 和分卷。配置上限 16 MiB，数据库上限 256 MiB。大批量写入时界面可能短暂停顿 |
 
-1. iOS 工程启动与主导航。
-2. Provider 和模型配置可保存到 WCDB，API 密钥写入 Keychain。
-3. 创建会话、发送兼容 OpenAI 格式的文本请求、接收流式响应并持久化。
-4. 会话可重开、重命名、归档、恢复和删除。
+## 验证范围
 
-第 2、3 阶段主路径已实现，第 4–7 阶段的 iOS 主路径已落地。公式/图表渲染、子代理编排、MCP 完整 OAuth 生命周期、语义记忆、Git 高级操作、屏幕使用时间、Shell、Web UI 等仍属于差异项或后续增强项。
+- 隔离的 iPhone 17 模拟器使用 iOS 27.2，41 项单元测试和 15 项界面测试全部通过，失败和跳过均为 0。另完成通用 iOS 设备 arm64 Release 构建，产物的最低系统版本为 17.0，未签名。本机没有 iOS 17 运行时，未验证企业签名分发。
+- 在独立 iPhone SE 第三代模拟器上使用 iOS 26.1 启动旧表结构的合成数据库。WCDB 自动新增列后，原有提供商、默认助手、会话与消息仍在，数据库完整性检查通过。未对用户的实际数据库执行升级。
+- [单元测试](RikkarsiOSTests/RikkarsiOSTests.swift) 覆盖 WCDB 操作、版本和分支、上下文、流式与非流式、模型优先级、工具、压缩、队列、备份和渲染。Android ZIP 测试使用[合成数据生成器](RikkarsiOSTests/Fixtures/make_android_sample.py)及其生成的样本，不包含用户数据。
+- [界面测试](RikkarsiOSUITests/RikkarsiOSUITests.swift) 覆盖启动、抽屉、设置、助手提示词、模型与提供商、附件、历史、搜索、收藏、图片创作、备份入口、键盘、发送成功和失败后重试。模拟服务使用本地 URLProtocol 和保留域名。未发起实际模型计费请求。
+- 仍需 Android 实机并排比对、真实备份兼容测试、真实大规模 iOS 数据升级验证、相机与语音权限、后台系统暂停、远程 MCP、真实模型和图像服务联调。Android SDK 在当前工作区所指的位置不可用。
+- 执行自动化测试可在工作区选用一个独立模拟器后按 Command-U。界面测试的启动参数仅用于 Debug 环境，数据写入独立测试数据库。请勿用日常资料做破坏性测试。
 
-## 已知约束与待核对事项
+## Android 页面逐项对照
 
-- Android 仓库的 README 是功能概览，详细验收行为需要继续对照 `app/src/main`、`ai`、`workspace`、`web` 等模块代码和现有测试。
-- Android 仓库有未提交修改。本迁移应把它们视为用户现有工作，只读参考，不覆盖、不清理。
-- Android 仓库 LICENSE 采用项目自定义的分段双重许可，并允许符合条件的非商业用途按 AGPL v3 使用。移植和分发前应由项目负责人确认适用条件及源代码提供义务。企业签名本身不会决定许可证类别。
-- 本次未复制 Android 的仓库操作规范或实现指令作为产品需求。本文只根据用户提出的迁移目标和项目功能概览整理范围。
+页面范围为 app/src/main/java/me/rerere/rikkahub/ui/pages 下的 66 个以 Page.kt 结尾的文件。组件、服务、权限与后台任务还需单独核对。
+
+<!-- pages -->
+
+| Android 页面 | iOS 实现 | 当前范围与差异 |
+| --- | --- | --- |
+| assistant/AssistantPage.kt | [AssistantList.swift](RikkarsiOS/Base/AssistantList.swift) | 搜索、使用中和归档、标签筛选、记忆数量、复制和删除 |
+| assistant/detail/AssistantBasicPage.kt | [AssistantList.swift](RikkarsiOS/Base/AssistantList.swift) | 绑定模型、采样、上下文、自动压缩、流式开关、联网、标签和最大 Token 数 |
+| assistant/detail/AssistantDetailPage.kt | [AssistantDetail.swift](RikkarsiOS/Base/AssistantDetail.swift) | 助手概览及分类入口 |
+| assistant/detail/AssistantExperimentsPage.kt | 待迁移 | 未迁移实验开关、脚本钩子或多变量状态系统 |
+| assistant/detail/AssistantExtensionsPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 快捷消息、预设、技能等共用扩展管理，缺少助手独立世界书与正则规则 |
+| assistant/detail/AssistantHooksPage.kt | 待迁移 | 未迁移实验开关、脚本钩子或多变量状态系统 |
+| assistant/detail/AssistantLocalToolPage.kt | [AssistantDetail.swift](RikkarsiOS/Base/AssistantDetail.swift) | 助手工具开关、文件和日历授权。缺少每项工具的完整权限策略 |
+| assistant/detail/AssistantMcpPage.kt | [AssistantDetail.swift](RikkarsiOS/Base/AssistantDetail.swift) | 按助手选择启用的服务器 |
+| assistant/detail/AssistantMemoryPage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | 助手与全局记忆、归档和结构化记忆，缺少语义索引 |
+| assistant/detail/AssistantMemoryTableDocumentEditorPage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | 编辑 JSON、校验结构及修订号 |
+| assistant/detail/AssistantMemoryTableRevisionHistoryPage.kt | [MemoryRevisions.swift](RikkarsiOS/Features/Extensions/MemoryRevisions.swift) | 查看和恢复历史版本 |
+| assistant/detail/AssistantMemoryTableTrashPage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | 文档删除、回收站和恢复 |
+| assistant/detail/AssistantPromptPage.kt | [AssistantDetail.swift](RikkarsiOS/Base/AssistantDetail.swift) | 系统提示、变量与消息模板。仅支持常用变量替换，不执行 Pebble 语句 |
+| assistant/detail/AssistantRequestPage.kt | [AssistantDetail.swift](RikkarsiOS/Base/AssistantDetail.swift) | 独立请求头与请求体，按助手和提供商隔离 |
+| assistant/detail/AssistantSubagentPage.kt | [AssistantDetail.swift](RikkarsiOS/Base/AssistantDetail.swift) | 可选择接受委派的其他助手 |
+| assistant/detail/AssistantSubagentProfilePage.kt | [AgentRuntime.swift](RikkarsiOS/Features/Chat/AgentRuntime.swift) | 复用助手配置，一次委派返回文本。缺少独立档案、多层并发、完整子任务记录 |
+| assistant/detail/AssistantToolsPage.kt | [AssistantDetail.swift](RikkarsiOS/Base/AssistantDetail.swift) | 助手工具开关、文件和日历授权。缺少每项工具的完整权限策略 |
+| backup/BackupPage.kt | [ChatBackup.swift](RikkarsiOS/Core/ChatBackup.swift) | iOS JSON 导入导出、Android ZIP 部分导入。缺少远程备份和定时任务 |
+| chat/ChatPage.kt | [ChatViewController.swift](RikkarsiOS/Features/Chat/ChatViewController.swift) | 双行标题、双侧抽屉、模型、输入栏、队列、消息预览。缺少大屏分栏和完整长会话虚拟化 |
+| debug/DebugPage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | 脱敏诊断，缺少 Android 开发工具 |
+| extensions/ExtensionSubagentProfilePage.kt | [AgentRuntime.swift](RikkarsiOS/Features/Chat/AgentRuntime.swift) | 复用助手配置，一次委派返回文本。缺少独立档案、多层并发、完整子任务记录 |
+| extensions/ExtensionSubagentsPage.kt | [AgentRuntime.swift](RikkarsiOS/Features/Chat/AgentRuntime.swift) | 复用助手配置，一次委派返回文本。缺少独立档案、多层并发、完整子任务记录 |
+| extensions/ExtensionsPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 扩展管理、技能、记忆、工作区、MCP 和日历 |
+| extensions/PresetDetailPage.kt | [MaterialSheets.swift](RikkarsiOS/Base/MaterialSheets.swift) | 文本库管理和多行编辑。缺少多段提示编排与完整触发规则 |
+| extensions/PromptPage.kt | [MaterialSheets.swift](RikkarsiOS/Base/MaterialSheets.swift) | 文本库管理和多行编辑。缺少多段提示编排与完整触发规则 |
+| extensions/QuickMessagesPage.kt | [MaterialSheets.swift](RikkarsiOS/Base/MaterialSheets.swift) | 文本库管理和多行编辑。缺少多段提示编排与完整触发规则 |
+| extensions/skills/SkillDetailPage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | 技能文本导入、编辑、启停和按需加载，缺少目录包管理 |
+| extensions/skills/SkillsPage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | 技能文本导入、编辑、启停和按需加载，缺少目录包管理 |
+| extensions/workspace/WorkspaceDetailPage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | 文件夹授权、文件浏览、文本编辑和基础 Git 状态，缺少完整 Git 操作 |
+| extensions/workspace/WorkspaceFileEditorPage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | 文件夹授权、文件浏览、文本编辑和基础 Git 状态，缺少完整 Git 操作 |
+| extensions/workspace/WorkspacePage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | 文件夹授权、文件浏览、文本编辑和基础 Git 状态，缺少完整 Git 操作 |
+| extensions/workspace/WorkspaceTerminalPage.kt | 待迁移 | 未接入 PRoot 或交互式终端 |
+| favorite/FavoritePage.kt | [LibraryPages.swift](RikkarsiOS/Features/Home/LibraryPages.swift) | 消息收藏和回到原文。图片收藏在创作内，缺少统一收藏集 |
+| history/HistoryPage.kt | [History.swift](RikkarsiOS/Features/Chat/History.swift) | 会话、归档、文件夹、置顶、重命名和删除撤销 |
+| imggen/ImgGenPage.kt | [ImageStudio.swift](RikkarsiOS/Features/Chat/ImageStudio.swift) | 生成和参考图编辑、相册、空间、分组与回收站。缺少视频生成和并行任务 |
+| log/LogPage.kt | [LibraryPages.swift](RikkarsiOS/Features/Home/LibraryPages.swift) | 最近 100 条请求的模型、响应状态和耗时。缺少原始日志查看 |
+| search/SearchPage.kt | [MessageSearch.swift](RikkarsiOS/Features/Chat/MessageSearch.swift) | 当前或全部助手、匹配片段、排序及消息定位，使用内存搜索 |
+| setting/ExperimentsPage.kt | 待迁移 | 未迁移实验开关、脚本钩子或多变量状态系统 |
+| setting/SemanticMemoryBrowserPage.kt | 待迁移 | 未接入向量记忆配置和语义浏览 |
+| setting/SemanticMemorySettingPage.kt | 待迁移 | 未接入向量记忆配置和语义浏览 |
+| setting/SettingAboutPage.kt | [LibraryPages.swift](RikkarsiOS/Features/Home/LibraryPages.swift) | 版本与开源许可 |
+| setting/SettingClashPage.kt | 待迁移 | 未接入 Clash 和本地 Web 服务 |
+| setting/SettingConversationTagsPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 会话标签增删与重命名 |
+| setting/SettingDonatePage.kt | 待迁移 | 未接入捐赠页 |
+| setting/SettingFilesPage.kt | [LibraryPages.swift](RikkarsiOS/Features/Home/LibraryPages.swift) | 本地消息大小统计和会话跳转。缺少统一文件浏览与清理 |
+| setting/SettingMcpPage.kt | [NativeExtensions.swift](RikkarsiOS/Features/Extensions/NativeExtensions.swift) | Streamable HTTP、连接测试、PKCE。动态客户端注册和令牌刷新待补 |
+| setting/SettingModelPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 聊天、快速、翻译、建议、压缩、OCR 模型和提示词模板 |
+| setting/SettingModelPromptPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 聊天、快速、翻译、建议、压缩、OCR 模型和提示词模板 |
+| setting/SettingPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 分类列表及设置搜索 |
+| setting/SettingPreferencesGeneralPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 昵称、发送方式、消息显示、自动滚动和朗读等。部分选项仍有差异 |
+| setting/SettingPreferencesNetworkPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 可设 User-Agent，未接入 Android 代理和完整网络偏好 |
+| setting/SettingPreferencesNotificationPage.kt | [ReplyNotifications.swift](RikkarsiOS/Features/Chat/ReplyNotifications.swift) | 可选后台生成完成提醒。缺少 Android 常驻进度与更新提醒 |
+| setting/SettingPreferencesPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 昵称、发送方式、消息显示、自动滚动和朗读等。部分选项仍有差异 |
+| setting/SettingPreferencesThemePage.kt | [MaterialTheme.swift](RikkarsiOS/Base/MaterialTheme.swift) | 七套预设的亮暗色。缺少 Android 壁纸取色和自定义主题编辑器 |
+| setting/SettingPreferencesUIPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 昵称、发送方式、消息显示、自动滚动和朗读等。部分选项仍有差异 |
+| setting/SettingProviderDetailPage.kt | [ProviderSettingsViewController.swift](RikkarsiOS/Features/Providers/ProviderSettingsViewController.swift) | 提供商与模型管理、标签、排序、导入导出。缺少全部内建厂商模板和计费面板 |
+| setting/SettingProviderPage.kt | [ProviderSettingsViewController.swift](RikkarsiOS/Features/Providers/ProviderSettingsViewController.swift) | 提供商与模型管理、标签、排序、导入导出。缺少全部内建厂商模板和计费面板 |
+| setting/SettingSearchDetailPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 提供商原生联网选项，未覆盖第三方搜索引擎的独立配置 |
+| setting/SettingSearchPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 提供商原生联网选项，未覆盖第三方搜索引擎的独立配置 |
+| setting/SettingSpeechPage.kt | [SettingsPage.swift](RikkarsiOS/Features/Home/SettingsPage.swift) | 系统听写和朗读语言、语速，第三方语音服务待补 |
+| setting/SettingThemePage.kt | [MaterialTheme.swift](RikkarsiOS/Base/MaterialTheme.swift) | 七套预设的亮暗色。缺少 Android 壁纸取色和自定义主题编辑器 |
+| setting/SettingWebPage.kt | 待迁移 | 未接入 Clash 和本地 Web 服务 |
+| share/handler/ShareHandlerPage.kt | 待迁移 | 已支持向外分享，尚无 iOS 分享扩展接收外部内容 |
+| stats/StatsPage.kt | [LibraryPages.swift](RikkarsiOS/Features/Home/LibraryPages.swift) | 本地统计与近 26 周活跃度，尚未覆盖 Android 全部时间范围和指标 |
+| translator/TranslatorPage.kt | [LibraryPages.swift](RikkarsiOS/Features/Home/LibraryPages.swift) | 语言切换和翻译模型请求 |
+| webview/WebViewPage.kt | 待迁移 | 仅在消息渲染和系统授权中使用网页能力，缺少独立浏览页 |
