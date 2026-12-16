@@ -161,6 +161,7 @@ struct OpenAICompatibleClient {
 
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
+        request.timeoutInterval = 18
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         if let configuration = try AppDatabase.shared.requestConfiguration(providerID: provider.id),
@@ -265,6 +266,7 @@ struct OpenAICompatibleImageGenerator {
         guard let endpoint = parts.url else { throw ImageGenerationError.invalidEndpoint }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
+        request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let key = try KeychainStore().value(for: "provider.\(provider.id).api_key"), !key.isEmpty {
