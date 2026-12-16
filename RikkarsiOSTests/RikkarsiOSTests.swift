@@ -6,6 +6,7 @@
 //
 
 import XCTest
+import UIKit
 @testable import RikkarsiOS
 
 final class RikkarsiOSTests: XCTestCase {
@@ -261,6 +262,136 @@ final class RikkarsiOSTests: XCTestCase {
         XCTAssertEqual(rendered.attribute(.link, at: linkRange.location, effectiveRange: nil) as? URL, URL(string: "https://example.com"))
     }
 
+    @MainActor
+    func testProviderCellSeparatesModelAddressAndTags() throws {
+        let provider = ProviderRecord(id: UUID().uuidString, name: "Layout test", baseURL: "https://example.invalid/v1", model: "deepseek-v4.1-flash-1214", createdAt: 1)
+        try AppDatabase.shared.save(provider)
+        let tagsKey = "providerTags.\(provider.id)"
+        UserDefaults.standard.set(["内部测试"], forKey: tagsKey)
+        defer {
+            UserDefaults.standard.removeObject(forKey: tagsKey)
+            try? AppDatabase.shared.deleteProvider(id: provider.id)
+        }
+
+        let controller = ProviderSettingsViewController()
+        controller.loadViewIfNeeded()
+        let table = try XCTUnwrap(descendants(of: controller.view).compactMap { $0 as? UITableView }.first)
+        let rows = controller.tableView(table, numberOfRowsInSection: 0)
+        let configuration = try XCTUnwrap((0..<rows).compactMap { index -> UIListContentConfiguration? in
+            let cell = controller.tableView(table, cellForRowAt: IndexPath(row: index, section: 0))
+            let content = cell.contentConfiguration as? UIListContentConfiguration
+            return content?.text == provider.name ? content : nil
+        }.first)
+
+        XCTAssertEqual(configuration.secondaryText, "deepseek-v4.1-flash-1214\nhttps://example.invalid/v1\n🏷 内部测试")
+        XCTAssertEqual(configuration.secondaryTextProperties.numberOfLines, 0)
+        XCTAssertEqual(configuration.secondaryTextProperties.lineBreakMode, .byCharWrapping)
+    }
+
+    @MainActor
+    func testChatRequestUsesLatestProviderAndSelectedModelOverCustomBody() throws {
+        let initial = ProviderRecord(id: UUID().uuidString, name: "Request test", baseURL: "https://before.example.invalid/v1", model: "old-model", createdAt: 1)
+        var latest = initial
+        latest.baseURL = "https://after.example.invalid/v1"
+        latest.model = "deepseek-v4.1-flash-1214"
+        try AppDatabase.shared.save(latest)
+        try AppDatabase.shared.save(ProviderRequestConfigurationRecord(providerID: initial.id, headersJSON: #"{"X-Test":"local"}"#, bodyJSON: #"{"model":"unexpected-model","stream":false,"max_tokens":123}"#))
+        defer { try? AppDatabase.shared.deleteProvider(id: initial.id) }
+
+        let request = try OpenAICompatibleClient().makeRequest(provider: initial, turns: [ChatTurn(role: "user", content: "hello")])
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(request.url?.absoluteString, "https://after.example.invalid/v1/chat/completions")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Test"), "local")
+        XCTAssertEqual(body["model"] as? String, latest.model)
+        XCTAssertEqual(body["stream"] as? Bool, true)
+        XCTAssertEqual(body["max_tokens"] as? Int, 123)
+        XCTAssertEqual((body["messages"] as? [[String: Any]])?.first?["content"] as? String, "hello")
+    }
+
+    @MainActor
+    func testChatSuccessRemovesThinkingAndDoesNotDuplicateReply() async throws {
+        try await verifyChatCompletion(mode: "success", expectedRole: "assistant", expectedContent: "本地测试回复")
+    }
+
+    @MainActor
+    func testChatFinishWorkRemovesThinking() async throws {
+        try await verifyChatCompletion(mode: "finish", expectedRole: "tool", expectedContent: "Task completed.")
+    }
+
+    @MainActor
+    func testChatCancellationRemovesThinking() async throws {
+        try await verifyChatCompletion(mode: "waiting", cancel: true)
+    }
+
+    @MainActor
+    func testChatCancellationKeepsPartialReplyAndRemovesThinking() async throws {
+        try await verifyChatCompletion(mode: "partial", cancel: true, expectedRole: "assistant", expectedContent: "部分回复\n\n（已停止生成）")
+    }
+
+    @MainActor
+    private func verifyChatCompletion(mode: String, cancel: Bool = false, expectedRole: String? = nil, expectedContent: String? = nil) async throws {
+        let provider = ProviderRecord(id: UUID().uuidString, name: "Local mock", baseURL: "https://chat-test.invalid/\(mode)/v1", model: "mock-model", createdAt: 1)
+        let conversation = ConversationRecord(id: UUID().uuidString, title: "Local chat test", providerID: provider.id, createdAt: 1)
+        try AppDatabase.shared.save(provider)
+        try AppDatabase.shared.save(conversation)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ChatStubURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer {
+            session.invalidateAndCancel()
+            try? AppDatabase.shared.deleteConversation(id: conversation.id)
+            try? AppDatabase.shared.deleteProvider(id: provider.id)
+        }
+        let controller = ChatViewController(conversation: conversation, provider: provider, client: OpenAICompatibleClient(session: session))
+        controller.loadViewIfNeeded()
+        let composer = try XCTUnwrap(descendants(of: controller.view).compactMap { $0 as? UITextView }.first { $0.accessibilityIdentifier == "chat.composer" })
+        let send = try XCTUnwrap(descendants(of: controller.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "chat.send" })
+        composer.text = "本地测试"
+        controller.textViewDidChange(composer)
+        send.sendActions(for: .touchUpInside)
+        XCTAssertEqual(send.accessibilityLabel, "停止生成")
+        XCTAssertTrue(descendants(of: controller.view).contains { $0.accessibilityLabel == "正在思考" })
+
+        if cancel {
+            // Allow the mock stream to open before exercising the stop action.
+            if mode == "partial" {
+                try await waitUntil { descendants(of: controller.view).compactMap { $0 as? UITextView }.contains { $0.text.contains("部分回复") } }
+            } else {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            send.sendActions(for: .touchUpInside)
+        }
+        try await waitUntil { send.accessibilityLabel == "发送" }
+        XCTAssertFalse(descendants(of: controller.view).contains { $0.accessibilityLabel == "正在思考" })
+        let saved = try AppDatabase.shared.messages(for: conversation.id)
+        XCTAssertEqual(saved.filter { $0.role == "user" }.count, 1)
+        if let expectedRole, let expectedContent {
+            let replies = saved.filter { $0.role == expectedRole }
+            XCTAssertEqual(replies.count, 1)
+            let reply = try XCTUnwrap(replies.first)
+            XCTAssertEqual(StoredToolResultPayload.decode(reply.content)?.result ?? reply.content, expectedContent)
+        } else {
+            XCTAssertEqual(saved.count, 1)
+        }
+    }
+
+    @MainActor
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() {
+            guard Date() < deadline else {
+                XCTFail("Timed out waiting for local chat state")
+                return
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    @MainActor
+    private func descendants(of view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap { descendants(of: $0) }
+    }
+
     func testPerformanceExample() throws {
         // This is an example of a performance test case.
         self.measure {
@@ -268,4 +399,30 @@ final class RikkarsiOSTests: XCTestCase {
         }
     }
 
+}
+
+/// Intercepts only these tests' reserved host. No API credentials or network calls are used.
+private final class ChatStubURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "chat-test.invalid" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"]) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if url.path.contains("/waiting/") { return }
+        let delta: [String: Any]
+        if url.path.contains("/finish/") {
+            delta = ["tool_calls": [["index": 0, "id": "test-finish", "type": "function", "function": ["name": "finish_work", "arguments": "{}"]]]]
+        } else {
+            delta = ["content": url.path.contains("/partial/") ? "部分回复" : "本地测试回复"]
+        }
+        let payload = try! JSONSerialization.data(withJSONObject: ["choices": [["delta": delta]]])
+        client?.urlProtocol(self, didLoad: Data("data: \(String(decoding: payload, as: UTF8.self))\n\n".utf8))
+        if url.path.contains("/partial/") { return }
+        client?.urlProtocol(self, didLoad: Data("data: [DONE]\n\n".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

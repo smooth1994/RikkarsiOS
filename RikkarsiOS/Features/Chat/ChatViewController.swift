@@ -249,6 +249,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     private var conversation: ConversationRecord
     private let provider: ProviderRecord
     private let assistant: AssistantRecord?
+    private let client: OpenAICompatibleClient
     private let transcriptScrollView = UIScrollView()
     private let messageStack = UIStackView()
     private let transcriptView = UITextView()
@@ -286,6 +287,16 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         self.conversation = conversation
         self.provider = provider
         self.assistant = assistant
+        self.client = OpenAICompatibleClient()
+        super.init(nibName: nil, bundle: nil)
+        title = conversation.title
+    }
+
+    init(conversation: ConversationRecord, provider: ProviderRecord, assistant: AssistantRecord? = nil, client: OpenAICompatibleClient) {
+        self.conversation = conversation
+        self.provider = provider
+        self.assistant = assistant
+        self.client = client
         super.init(nibName: nil, bundle: nil)
         title = conversation.title
     }
@@ -475,11 +486,10 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
             messageStack.addArrangedSubview(makeMessageRow(role: message.role, storedContent: message.content))
         }
 
-        if sendingTask != nil || !liveStreamingText.isEmpty {
-            let elapsed = liveStreamingStartedAt.map { max(1, Int(Date().timeIntervalSince($0).rounded())) }
-            let liveContent = liveStreamingText.isEmpty ? "" : liveStreamingText
-            messageStack.addArrangedSubview(makeMessageRow(role: "assistant", storedContent: liveContent, isLive: true, thinkingDuration: elapsed))
-            if !liveContent.isEmpty { accessibilityParts.append("\(provider.name)\n\(liveContent)") }
+        if let startedAt = liveStreamingStartedAt {
+            let elapsed = max(1, Int(Date().timeIntervalSince(startedAt).rounded()))
+            messageStack.addArrangedSubview(makeMessageRow(role: "assistant", storedContent: liveStreamingText, isLive: true, thinkingDuration: elapsed))
+            if !liveStreamingText.isEmpty { accessibilityParts.append("\(provider.name)\n\(liveStreamingText)") }
         }
 
         transcriptView.text = accessibilityParts.joined(separator: "\n\n")
@@ -518,9 +528,10 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         let thinking = UIButton(type: .system)
         thinking.contentHorizontalAlignment = .left
         thinking.titleLabel?.font = .preferredFont(forTextStyle: .body)
-        thinking.setTitle(isLive && liveStreamingText.isEmpty ? "正在思考…" : "已思考（用时 \(duration) 秒）  ›", for: .normal)
+        let isWaiting = isLive && storedContent.isEmpty
+        thinking.setTitle(isWaiting ? "正在思考…" : "已思考（用时 \(duration) 秒）  ›", for: .normal)
         thinking.setTitleColor(.secondaryLabel, for: .normal)
-        thinking.accessibilityLabel = isLive && liveStreamingText.isEmpty ? "正在思考" : "已思考，用时 \(duration) 秒"
+        thinking.accessibilityLabel = isWaiting ? "正在思考" : "已思考，用时 \(duration) 秒"
         thinking.isUserInteractionEnabled = false
         content.addArrangedSubview(thinking)
 
@@ -875,7 +886,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                 }
                 do {
                     var generated = ""
-                    _ = try await OpenAICompatibleClient().stream(provider: self.provider, turns: [ChatTurn(role: "user", content: prompt)]) { generated += $0 }
+                    _ = try await self.client.stream(provider: self.provider, turns: [ChatTurn(role: "user", content: prompt)]) { generated += $0 }
                     let summary = generated.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !summary.isEmpty else { throw OpenAICompatibleClient.ClientError.invalidStream }
                     try AppDatabase.shared.save(ConversationSummaryRecord(conversationID: self.conversation.id, summary: String(summary.suffix(12_000)), coveredThrough: last.createdAt, updatedAt: Date().timeIntervalSince1970))
@@ -926,8 +937,6 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
             inputPlaceholder.isHidden = false
             updateComposerTextHeight()
             title = conversation.title
-            renderSavedMessages()
-            updateSendButtonState()
         } catch {
             showError(error.localizedDescription)
             return
@@ -939,7 +948,6 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
 
     @objc private func retryLastRequest() {
         guard lastRequestFailed, sendingTask == nil else { return }
-        renderSavedMessages()
         startConversationRequest()
     }
 
@@ -948,7 +956,6 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         lastRequestFailed = false
         liveStreamingText = ""
         liveStreamingStartedAt = Date()
-        updateNavigationActions()
         sendingTask = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -957,6 +964,9 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                 self.pendingApprovalBox = nil
                 self.pendingApprovalAlert = nil
                 self.sendingTask = nil
+                self.liveStreamingText = ""
+                self.liveStreamingStartedAt = nil
+                self.renderSavedMessages()
                 self.updateNavigationActions()
                 self.updateSendButtonState()
             }
@@ -974,7 +984,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                     let saved = try AppDatabase.shared.messages(for: self.conversation.id)
                     let turns = saved.filter { message in summary == nil || message.createdAt > summary!.coveredThrough }.map(OpenAICompatibleClient.storedTurn)
                     let availableTools = executedToolCalls < AgentRuntime.maxToolCallsPerTurn ? toolset.tools : []
-                    let response = try await OpenAICompatibleClient().stream(
+                    let response = try await self.client.stream(
                         provider: self.provider,
                         turns: turns,
                         assistant: self.assistant,
@@ -994,11 +1004,6 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                             content: response.text,
                             createdAt: Date().timeIntervalSince1970
                         ))
-                        partialResponse = ""
-                        liveStreamingText = ""
-                        liveStreamingStartedAt = nil
-                        self.lastRequestFailed = false
-                        self.renderSavedMessages()
                         if UserDefaults.standard.bool(forKey: "chat.autoSpeak") {
                             self.speakText(response.text)
                         }
@@ -1045,31 +1050,22 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                             createdAt: Date().timeIntervalSince1970
                         ))
                     }
-                    self.renderSavedMessages()
                     if finishedByTool { break }
+                    self.renderSavedMessages()
                 }
-                self.lastRequestFailed = false
-            } catch is CancellationError {
-                if !partialResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    try? AppDatabase.shared.append(MessageRecord(id: UUID().uuidString, conversationID: self.conversation.id, role: "assistant", content: partialResponse + "\n\n（已停止生成）", createdAt: Date().timeIntervalSince1970))
-                }
-                liveStreamingText = ""
-                liveStreamingStartedAt = nil
-                self.renderSavedMessages()
-                return
             } catch {
+                let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
                 if !partialResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    try? AppDatabase.shared.append(MessageRecord(id: UUID().uuidString, conversationID: self.conversation.id, role: "assistant", content: partialResponse, createdAt: Date().timeIntervalSince1970))
-                    partialResponse = ""
+                    let content = cancelled ? partialResponse + "\n\n（已停止生成）" : partialResponse
+                    try? AppDatabase.shared.append(MessageRecord(id: UUID().uuidString, conversationID: self.conversation.id, role: "assistant", content: content, createdAt: Date().timeIntervalSince1970))
                 }
-                liveStreamingText = ""
-                liveStreamingStartedAt = nil
+                guard !cancelled else { return }
                 self.lastRequestFailed = true
-                self.renderSavedMessages()
-                self.updateNavigationActions()
                 self.showRequestError(error)
             }
         }
+        renderSavedMessages()
+        updateNavigationActions()
         updateSendButtonState()
     }
 
