@@ -1,3 +1,5 @@
+// 为聊天助手准备可用工具和上下文，执行模型发起的工具调用并限制调用次数。
+
 import EventKit
 import Foundation
 
@@ -300,7 +302,7 @@ enum AgentRuntime {
             guard let startText = args["start"] as? String, let endText = args["end"] as? String,
                   let start = ISO8601DateFormatter().date(from: startText), let end = ISO8601DateFormatter().date(from: endText), end > start else { throw AgentRuntimeError.invalidInput("Provide a valid ISO-8601 start and end range.") }
             let store = EKEventStore()
-            guard try await store.requestFullAccessToEvents() else { throw AgentRuntimeError.permissionDenied("Calendar access was denied.") }
+            guard try await store.requestCalendarAccess() else { throw AgentRuntimeError.permissionDenied("Calendar access was denied.") }
             let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
             let events = store.events(matching: predicate).sorted { $0.startDate < $1.startDate }.prefix(100).map {
                 ["title": $0.title ?? "", "start": ISO8601DateFormatter().string(from: $0.startDate), "end": ISO8601DateFormatter().string(from: $0.endDate), "calendar": $0.calendar.title, "location": $0.location ?? ""]
@@ -315,7 +317,7 @@ enum AgentRuntime {
             guard let title = args["title"] as? String, let startText = args["start"] as? String, let endText = args["end"] as? String,
                   let start = ISO8601DateFormatter().date(from: startText), let end = ISO8601DateFormatter().date(from: endText), end > start else { throw AgentRuntimeError.invalidInput("Provide a title and valid ISO-8601 start/end dates.") }
             let store = EKEventStore()
-            guard try await store.requestWriteOnlyAccessToEvents() else { throw AgentRuntimeError.permissionDenied("Calendar write access was denied.") }
+            guard try await store.requestCalendarAccess(writeOnly: true) else { throw AgentRuntimeError.permissionDenied("Calendar write access was denied.") }
             guard let calendar = store.defaultCalendarForNewEvents else { throw AgentRuntimeError.notFound("Default calendar") }
             let event = EKEvent(eventStore: store); event.title = title; event.startDate = start; event.endDate = end; event.calendar = calendar; event.notes = args["notes"] as? String
             try store.save(event, span: .thisEvent)

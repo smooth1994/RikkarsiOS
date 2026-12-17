@@ -1,4 +1,13 @@
+// 将消息正文、角色和时间填入助手模板，并展开模型、昵称和设备信息等变量。
+
 import UIKit
+
+enum PromptPattern {
+  static let message = #"\{\{\s*message\s*\}\}"#
+  static let task = try! NSRegularExpression(pattern: #"\{[a-z_]+\}"#)
+  static let variable = try! NSRegularExpression(pattern: #"\{\{[A-Za-z_]+\}\}|\{[A-Za-z_]+\}"#)
+  static let field = try! NSRegularExpression(pattern: #"\{\{\s*(message|time|date|role)\s*\}\}"#)
+}
 
 @MainActor
 struct PromptVariables {
@@ -7,8 +16,8 @@ struct PromptVariables {
 
   func expand(_ text: String) -> String {
     guard text.contains("{") else { return text }
-    return text.replacing(#/\{\{[A-Za-z_]+\}\}|\{[A-Za-z_]+\}/#) { match in
-      let key = String(match.output).trimmingCharacters(in: CharacterSet(charactersIn: "{}"))
+    return PromptPattern.variable.replacingTokens(in: text) { match in
+      let key = match.trimmingCharacters(in: CharacterSet(charactersIn: "{}"))
         .lowercased()
       switch key {
       case "model_id": return provider.model
@@ -31,7 +40,7 @@ struct PromptVariables {
         device.isBatteryMonitoringEnabled = true
         defer { device.isBatteryMonitoringEnabled = previous }
         return device.batteryLevel < 0 ? "未知" : String(Int((device.batteryLevel * 100).rounded()))
-      default: return String(match.output)
+      default: return match
       }
     }
   }
@@ -40,12 +49,12 @@ struct PromptVariables {
     guard turn.role != "tool" else { return turn }
     func render(_ text: String) -> String {
       guard let timestamp = turn.sentAt, let template = assistant?.messageTemplate,
-        template.firstMatch(of: #/\{\{\s*message\s*\}\}/#) != nil,
+        template.range(of: PromptPattern.message, options: .regularExpression) != nil,
         !template.contains("{%")
       else { return expand(text) }
       let date = Date(timeIntervalSince1970: timestamp)
-      let composed = template.replacing(#/\{\{\s*(message|time|date|role)\s*\}\}/#) { match in
-        switch match.output.1 {
+      let composed = PromptPattern.field.replacingTokens(in: template, group: 1) { field in
+        switch field {
         case "role": return turn.role
         case "date": return date.formatted(date: .numeric, time: .omitted)
         case "time": return date.formatted(date: .omitted, time: .standard)

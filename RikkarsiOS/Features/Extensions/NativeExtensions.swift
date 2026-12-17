@@ -44,7 +44,7 @@ final class DiagnosticsViewController: UITableViewController {
         let conversations = (try? AppDatabase.shared.conversations()) ?? []
         let workspaces = (try? AppDatabase.shared.workspaces()) ?? []
         entries = [
-            ("系统", "iOS \(UIDevice.current.systemVersion) · 最低支持 iOS 17.0"),
+            ("系统", "iOS \(UIDevice.current.systemVersion) · 最低支持 iOS \(Bundle.main.object(forInfoDictionaryKey: "MinimumOSVersion") as? String ?? "15.0")"),
             ("数据库", "Provider \(providers.count) · 会话 \(conversations.count) · 工作区 \(workspaces.count)"),
             ("键盘", "IQKeyboardManager 已启用"),
             ("沙盒", "工作区文件访问仅限用户授权的安全作用域目录"),
@@ -732,7 +732,7 @@ struct GitStatusInspector {
 final class CalendarEventsViewController: UITableViewController {
     private let store = EKEventStore(); private var events: [EKEvent] = []; private var loading = false
     override func viewDidLoad() { super.viewDidLoad(); title = "日历"; tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Event"); navigationItem.rightBarButtonItems = [UIBarButtonItem(title: "刷新", style: .plain, target: self, action: #selector(loadEvents)), UIBarButtonItem(title: "新建", style: .plain, target: self, action: #selector(createEvent))]; loadEvents() }
-    @objc private func loadEvents() { guard !loading else { return }; loading = true; Task { defer { loading = false }; do { let granted = try await store.requestFullAccessToEvents(); guard granted else { presentError(title: "需要日历权限", message: "请在系统设置中允许日历访问后刷新。"); return }; let start = Calendar.current.startOfDay(for: Date()); let end = Calendar.current.date(byAdding: .day, value: 14, to: start) ?? start; let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil); events = store.events(matching: predicate).sorted { $0.startDate < $1.startDate }; tableView.reloadData() } catch { presentError(title: "读取日历失败", message: error.localizedDescription) } } }
+    @objc private func loadEvents() { guard !loading else { return }; loading = true; Task { defer { loading = false }; do { let granted = try await store.requestCalendarAccess(); guard granted else { presentError(title: "需要日历权限", message: "请在系统设置中允许日历访问后刷新。"); return }; let start = Calendar.current.startOfDay(for: Date()); let end = Calendar.current.date(byAdding: .day, value: 14, to: start) ?? start; let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil); events = store.events(matching: predicate).sorted { $0.startDate < $1.startDate }; tableView.reloadData() } catch { presentError(title: "读取日历失败", message: error.localizedDescription) } } }
     @objc private func createEvent() { let composer = EKEventEditViewController(); composer.eventStore = store; composer.editViewDelegate = self; present(composer, animated: true) }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { events.count }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell { let event = events[indexPath.row]; let cell = tableView.dequeueReusableCell(withIdentifier: "Event", for: indexPath); var c = cell.defaultContentConfiguration(); c.text = event.title ?? "（无标题）"; c.secondaryText = "\(event.startDate.formatted(date: .abbreviated, time: .shortened)) · \(event.calendar.title)"; cell.contentConfiguration = c; return cell }

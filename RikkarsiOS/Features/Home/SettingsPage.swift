@@ -244,9 +244,13 @@ final class PreferencesPage: MaterialPage {
         })
       add(
         UI.tile("gearshape", "系统通知设置") {
-          guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else {
-            return
+          let settings: String
+          if #available(iOS 16.0, *) {
+            settings = UIApplication.openNotificationSettingsURLString
+          } else {
+            settings = UIApplication.openSettingsURLString
           }
+          guard let url = URL(string: settings) else { return }
           UIApplication.shared.open(url)
         })
       add(UI.label("通知不显示聊天正文。系统暂停应用或网络中断时，生成可能提前停止。", 14, color: Ink.onSurfaceVariant, lines: 0))

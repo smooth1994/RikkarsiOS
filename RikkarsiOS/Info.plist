@@ -13,6 +13,10 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSCalendarsUsageDescription</key>
+	<string>在你授权后查询日程或创建日历事件。</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>在你授权后将指定日程添加到日历。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>在你授权后查询日程或创建日历事件。</string>
 	<key>NSCameraUsageDescription</key>

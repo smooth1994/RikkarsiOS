@@ -1,3 +1,5 @@
+// 使用 WKWebView 显示聊天回复中的公式、表格和 Mermaid 图表，并根据内容调整视图高度。
+
 import SnapKit
 import UIKit
 import WebKit
@@ -16,8 +18,8 @@ final class RichReply: UIView, WKNavigationDelegate {
   static func needsRender(_ text: String) -> Bool {
     text.contains("~~~mermaid") || text.contains(String(repeating: "\u{60}", count: 3) + "mermaid")
       || text.contains("\\(") || text.contains("\\[") || text.contains("$$")
-      || text.firstMatch(of: #/\$[^$\n]+\$/#) != nil
-      || text.firstMatch(of: #/\|[ \t]*:?-{3,}:?[ \t]*\|/#) != nil
+      || text.range(of: #"\$[^$\n]+\$"#, options: .regularExpression) != nil
+      || text.range(of: #"\|[ \t]*:?-{3,}:?[ \t]*\|"#, options: .regularExpression) != nil
   }
 
   init(_ text: String, fontSize: CGFloat, fallback: UITextView) {

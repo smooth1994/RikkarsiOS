@@ -1,3 +1,5 @@
+// 使用 Vision 识别图片和 PDF 页面中的文字，按页序合并识别结果。
+
 import PDFKit
 import UIKit
 import Vision

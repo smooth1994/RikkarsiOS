@@ -275,7 +275,7 @@ private final class AssistantPromptPage: MaterialPage {
   }
   private func save() {
     guard let owner else { return }
-    guard template.text.firstMatch(of: #/\{\{\s*message\s*\}\}/#) != nil else {
+    guard template.text.range(of: PromptPattern.message, options: .regularExpression) != nil else {
       notice("请在模板中保留 {{ message }}")
       return
     }

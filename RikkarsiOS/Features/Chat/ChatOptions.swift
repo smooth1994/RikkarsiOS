@@ -145,10 +145,12 @@ final class FileOptionsPage: MaterialPage {
       })
     add(item("archivebox", "压缩历史") { $0.compressionOptions() })
     add(item("rectangle.on.rectangle", "对话工具") { $0.openDrawer(right: true) })
-    let height = CGFloat(490 + (folders.isEmpty ? 0 : 80) + (servers.isEmpty ? 0 : 62))
-    sheetPresentationController?.detents = [
-      .custom { min($0.maximumDetentValue, height) }, .large(),
-    ]
+    if #available(iOS 16.0, *) {
+      let height = CGFloat(490 + (folders.isEmpty ? 0 : 80) + (servers.isEmpty ? 0 : 62))
+      sheetPresentationController?.detents = [.custom { min($0.maximumDetentValue, height) }, .large()]
+    } else {
+      sheetPresentationController?.detents = [.large()]
+    }
   }
   private func run(_ action: @escaping (ChatViewController) -> Void) {
     guard let chat else { return }

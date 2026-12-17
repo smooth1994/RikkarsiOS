@@ -74,19 +74,22 @@ struct ProviderTransferDocument: Codable {
   }
 }
 
-extension ProviderSettingsViewController: DataScannerViewControllerDelegate,
-  PHPickerViewControllerDelegate
-{
+extension ProviderSettingsViewController {
   func scanCode() {
-    guard DataScannerViewController.isSupported else {
-      notice("设备不支持实时扫描，请从相册选择二维码")
-      return
-    }
     Task { [weak self] in
       guard let self else { return }
-      guard await AVCaptureDevice.requestAccess(for: .video), DataScannerViewController.isAvailable
-      else {
+      guard await AVCaptureDevice.requestAccess(for: .video) else {
         notice("无法打开相机，请检查相机权限")
+        return
+      }
+      guard #available(iOS 16.0, *), DataScannerViewController.isSupported,
+        DataScannerViewController.isAvailable else {
+        guard let scanner = CameraQRScanner.make() else {
+          notice("无法启动相机，请从相册选择二维码")
+          return
+        }
+        scanner.onCode = { [weak self] value in self?.reviewImport(Data(value.utf8)) }
+        present(UINavigationController(rootViewController: scanner), animated: true)
         return
       }
       let scanner = DataScannerViewController(
@@ -107,6 +110,10 @@ extension ProviderSettingsViewController: DataScannerViewControllerDelegate,
       }
     }
   }
+}
+
+@available(iOS 16.0, *)
+extension ProviderSettingsViewController: DataScannerViewControllerDelegate {
   func dataScanner(
     _ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
     allItems: [RecognizedItem]
@@ -118,6 +125,69 @@ extension ProviderSettingsViewController: DataScannerViewControllerDelegate,
       return
     }
   }
+}
+
+private final class CameraQRScanner: UIViewController, @preconcurrency AVCaptureMetadataOutputObjectsDelegate {
+  private let session = AVCaptureSession()
+  private let queue = DispatchQueue(label: "Rikkars.QR.session")
+  private lazy var preview = AVCaptureVideoPreviewLayer(session: session)
+  var onCode: ((String) -> Void)?
+
+  static func make() -> CameraQRScanner? {
+    let scanner = CameraQRScanner()
+    let output = AVCaptureMetadataOutput()
+    guard let device = AVCaptureDevice.default(for: .video),
+      let input = try? AVCaptureDeviceInput(device: device), scanner.session.canAddInput(input)
+    else { return nil }
+    scanner.session.addInput(input)
+    guard scanner.session.canAddOutput(output) else { return nil }
+    scanner.session.addOutput(output)
+    guard output.availableMetadataObjectTypes.contains(.qr) else { return nil }
+    output.metadataObjectTypes = [.qr]
+    output.setMetadataObjectsDelegate(scanner, queue: .main)
+    return scanner
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    title = "扫描二维码"
+    navigationItem.rightBarButtonItem = UIBarButtonItem(title: "取消", primaryAction: UIAction { [weak self] _ in
+      self?.onCode = nil
+      self?.dismiss(animated: true)
+    })
+    preview.videoGravity = .resizeAspectFill
+    view.layer.addSublayer(preview)
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    preview.frame = view.bounds
+    if let orientation = view.window?.windowScene?.interfaceOrientation,
+      let video = AVCaptureVideoOrientation(rawValue: orientation.rawValue),
+      preview.connection?.isVideoOrientationSupported == true {
+      preview.connection?.videoOrientation = video
+    }
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    queue.async { [session] in session.startRunning() }
+  }
+
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    queue.async { [session] in session.stopRunning() }
+  }
+
+  func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
+    guard !isBeingDismissed, navigationController?.isBeingDismissed != true, let onCode,
+      let value = (objects.first as? AVMetadataMachineReadableCodeObject)?.stringValue else { return }
+    self.onCode = nil
+    dismiss(animated: true) { onCode(value) }
+  }
+}
+
+extension ProviderSettingsViewController: PHPickerViewControllerDelegate {
   func chooseCode() {
     var config = PHPickerConfiguration()
     config.filter = .images

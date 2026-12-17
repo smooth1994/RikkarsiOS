@@ -359,7 +359,7 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
     }
     banner = row
     deletionTask = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(6))
+      try? await Task.sleep(nanoseconds: 6_000_000_000)
       if !Task.isCancelled { self?.commitDelete() }
     }
   }

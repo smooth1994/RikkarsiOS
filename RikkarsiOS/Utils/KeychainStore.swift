@@ -1,3 +1,5 @@
+// 通过系统钥匙串读写 API 密钥等敏感字符串，按应用标识和键名区分条目。
+
 import Foundation
 import Security
 

@@ -1,3 +1,5 @@
+// 管理标题生成、聊天建议、翻译等任务的提示词模板，并在调用模型前填入任务参数。
+
 import UIKit
 
 enum PromptTemplate: String, CaseIterable {
@@ -24,7 +26,9 @@ enum PromptTemplate: String, CaseIterable {
     }
   }
   var variables: String {
-    let keys = standard.matches(of: #/\{[a-z_]+\}/#).map { String($0.output) }
+    let source = standard as NSString
+    let keys = PromptPattern.task.matches(in: standard, range: NSRange(location: 0, length: source.length))
+      .map { source.substring(with: $0.range) }
     return keys.isEmpty ? "图片将作为附件发送" : "可用变量 " + keys.joined(separator: "、")
   }
   var text: String {
@@ -35,8 +39,8 @@ enum PromptTemplate: String, CaseIterable {
     }
   }
   func render(_ values: [String: String]) -> String {
-    text.replacing(#/\{[a-z_]+\}/#) { match in
-      values[String(match.output.dropFirst().dropLast())] ?? String(match.output)
+    PromptPattern.task.replacingTokens(in: text) { match in
+      values[String(match.dropFirst().dropLast())] ?? match
     }
   }
 }

@@ -3,57 +3,59 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 90;
+	objectVersion = 77;
 	objects = {
 
 /* Begin PBXBuildFile section */
-		F5790E6CF66BCA9C44D96B18 /* AutoCompression.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33148371F4E3FE1207F6F4F5 /* AutoCompression.swift */; };
-		97A3434ACB2945019F036FF1 /* AndroidSample.zip in Resources */ = {isa = PBXBuildFile; fileRef = 915056E0712A40EBB0A90B63 /* AndroidSample.zip */; };
-		1B75E15710C0892D2732A812 /* AndroidImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80D5D81BA9F8149A21B77E22 /* AndroidImport.swift */; };
-		5E0B2A9FB78819BD837FA98F /* AndroidArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A90D8E25054D9EDE895A348 /* AndroidArchive.swift */; };
-		195C0E5B1857D0B84D8F88F6 /* ReplyNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB99AD38396C095E3EA1B688 /* ReplyNotifications.swift */; };
-		07BA0F01B7A560DD02608803 /* PromptVariables.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2B0E5910EB41DDA95C47D5 /* PromptVariables.swift */; };
-		DD01F4925C06A543CF111C2D /* ProviderExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = C63B91E82A3E51A5B67454BA /* ProviderExchange.swift */; };
-		5177C53C924B0A34576D2A9B /* ModelCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = A786824246AA81417569CBF9 /* ModelCapabilities.swift */; };
-		B23BA5E6BEC7D46DA15B47C2 /* ImageStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 938D2AAF632ED6E4B7177441 /* ImageStudio.swift */; };
-		50332B4D66183CE9046F64B7 /* MessageSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 992DE08629ADC2E35265A6E9 /* MessageSearch.swift */; };
-		7D399974AD1D6943B368128A /* MemoryRevisions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 046BE7A16C6BE4BFC04EAE5C /* MemoryRevisions.swift */; };
-		E396DC23C3479F1D2629888E /* RichReply.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ED1AA3F104A2E5FB59B320B /* RichReply.swift */; };
-		EBB9D363DD5A7CDF79B27B65 /* ChatRenderer in Resources */ = {isa = PBXBuildFile; fileRef = B9BE7F335AE45A1F0073D81A /* ChatRenderer */; };
-		D51E3D2AF7671233A82C81BE /* AssistantDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = C69D38AE640B671AC9EF3CC9 /* AssistantDetail.swift */; };
-		15E507A0558F1EAB837A6408 /* ModelTasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96070150559183A0CD8D4353 /* ModelTasks.swift */; };
-		F2B80A8BD565E14C9C4A7216 /* ProviderProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C6B9EC401AE2FC4BE5F5FC /* ProviderProtocol.swift */; };
-		53D7AC93EE890CB2079B869F /* ChatQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47CDC2E1D994A9B22CBB5499 /* ChatQueue.swift */; };
-		6AF5555566BA190328E1F028 /* ChatOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9AEA7E1F48EA7A8836E83F4 /* ChatOptions.swift */; };
-		9C313991A776C15F73B48F05 /* ChatBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DF6275C641AB7778509AEC5 /* ChatBackup.swift */; };
-		4035DBD83A027099BC68FB4F /* LibraryPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6221C16CBBC948082580672F /* LibraryPages.swift */; };
-		DD0761ABE82E7E686FB13FFF /* SettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27B585C0A3176301D135A96 /* SettingsPage.swift */; };
-		B8D272E9C055AE19D4F80B32 /* ChatPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9E6ECEFA1CD6308DB65D2CC /* ChatPreferences.swift */; };
-		EFADA00B4A16A53D2F463179 /* ModelPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20374B9D83D32233F0AA648 /* ModelPicker.swift */; };
-		4CB2696137765E1274D9DEA0 /* MessageList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 621A07553CB036D6BB7005EB /* MessageList.swift */; };
-		D523CE756AC427CD9472521E /* History.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C34D79ED2D864E26DEE55E0 /* History.swift */; };
-		C30EDA054E124CD4FE138DD3 /* ChatLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 033D42547D8A759EDEC15513 /* ChatLayout.swift */; };
-		B059AEB9B5692C812AF179A5 /* MaterialTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62F2242DA61E8DAF5F347E2 /* MaterialTheme.swift */; };
-		C7DF1B662106DA76AAF09A70 /* MaterialSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C1EDC6F9B256BEA1DFC1E83 /* MaterialSheets.swift */; };
-		640CDFDA4467B11B376C876F /* AssistantList.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E4334951C7BE30C71872C3 /* AssistantList.swift */; };
 		041C4A8B30D14A2E00CC1A67 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041C4A8930D14A2E00CC1A67 /* KeychainStore.swift */; };
 		041C4A8C30D14A2E00CC1A67 /* AppDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041C4A8830D14A2E00CC1A67 /* AppDatabase.swift */; };
 		041C4A9030D14A4C00CC1A67 /* ProviderSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041C4A8D30D14A4C00CC1A67 /* ProviderSettingsViewController.swift */; };
+		07BA0F01B7A560DD02608803 /* PromptVariables.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2B0E5910EB41DDA95C47D5 /* PromptVariables.swift */; };
+		15E507A0558F1EAB837A6408 /* ModelTasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96070150559183A0CD8D4353 /* ModelTasks.swift */; };
+		195C0E5B1857D0B84D8F88F6 /* ReplyNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB99AD38396C095E3EA1B688 /* ReplyNotifications.swift */; };
+		1B75E15710C0892D2732A812 /* AndroidImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80D5D81BA9F8149A21B77E22 /* AndroidImport.swift */; };
 		1FA9DED6CCBF212FEFA4999A /* Pods_RikkarsiOS.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3BF28EC9C1E0DB7F9613EC03 /* Pods_RikkarsiOS.framework */; };
 		2789255EE5E69C302611638E /* MaterialNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99C49FBC00547F057475D5FA /* MaterialNavigation.swift */; };
 		2A956280C4ED8ED321356227 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A8214AF827C5F1D001678D24 /* Assets.xcassets */; };
 		367EB1FAD3FBB42745AE22B3 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75CDA9883C8F4182D6F69A67 /* SceneDelegate.swift */; };
+		4035DBD83A027099BC68FB4F /* LibraryPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6221C16CBBC948082580672F /* LibraryPages.swift */; };
+		4CB2696137765E1274D9DEA0 /* MessageList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 621A07553CB036D6BB7005EB /* MessageList.swift */; };
+		50332B4D66183CE9046F64B7 /* MessageSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 992DE08629ADC2E35265A6E9 /* MessageSearch.swift */; };
+		5177C53C924B0A34576D2A9B /* ModelCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = A786824246AA81417569CBF9 /* ModelCapabilities.swift */; };
 		52233BE03330E452B958F2F8 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9294BD42BDA8A7421673A7AF /* AppDelegate.swift */; };
+		53D7AC93EE890CB2079B869F /* ChatQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47CDC2E1D994A9B22CBB5499 /* ChatQueue.swift */; };
+		5E0B2A9FB78819BD837FA98F /* AndroidArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A90D8E25054D9EDE895A348 /* AndroidArchive.swift */; };
+		640CDFDA4467B11B376C876F /* AssistantList.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E4334951C7BE30C71872C3 /* AssistantList.swift */; };
+		6AF5555566BA190328E1F028 /* ChatOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9AEA7E1F48EA7A8836E83F4 /* ChatOptions.swift */; };
 		728800FAACDC697AB68DBB3B /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = BB13EE3A2DF35C090BBBE07F /* Main.storyboard */; };
+		7D399974AD1D6943B368128A /* MemoryRevisions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 046BE7A16C6BE4BFC04EAE5C /* MemoryRevisions.swift */; };
 		7F1422A5A9FBDA4548CBE39E /* ChatDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FC4CC67F66AE0830A0FF473 /* ChatDrawer.swift */; };
 		8E5F3604BDC6C3B0A90982A4 /* Pods_RikkarsiOSTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BF3E1979E35124C6EBC5A56 /* Pods_RikkarsiOSTests.framework */; };
+		97A3434ACB2945019F036FF1 /* AndroidSample.zip in Resources */ = {isa = PBXBuildFile; fileRef = 915056E0712A40EBB0A90B63 /* AndroidSample.zip */; };
+		9C313991A776C15F73B48F05 /* ChatBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DF6275C641AB7778509AEC5 /* ChatBackup.swift */; };
 		A10000000000000000000001 /* OpenAICompatibleClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* OpenAICompatibleClient.swift */; };
 		A10000000000000000000002 /* ChatViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* ChatViewController.swift */; };
+		B059AEB9B5692C812AF179A5 /* MaterialTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62F2242DA61E8DAF5F347E2 /* MaterialTheme.swift */; };
+		B23BA5E6BEC7D46DA15B47C2 /* ImageStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 938D2AAF632ED6E4B7177441 /* ImageStudio.swift */; };
+		B8D272E9C055AE19D4F80B32 /* ChatPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9E6ECEFA1CD6308DB65D2CC /* ChatPreferences.swift */; };
+		C30EDA054E124CD4FE138DD3 /* ChatLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 033D42547D8A759EDEC15513 /* ChatLayout.swift */; };
 		C3863FBF7C3CB9DFA0F77169 /* RikkarsiOSUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B526550329AE138993021A09 /* RikkarsiOSUITests.swift */; };
+		C7DF1B662106DA76AAF09A70 /* MaterialSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C1EDC6F9B256BEA1DFC1E83 /* MaterialSheets.swift */; };
 		D40000000000000000000001 /* DocumentOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000002 /* DocumentOCR.swift */; };
 		D40000000000000000000003 /* NativeExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000004 /* NativeExtensions.swift */; };
+		D51E3D2AF7671233A82C81BE /* AssistantDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = C69D38AE640B671AC9EF3CC9 /* AssistantDetail.swift */; };
+		D523CE756AC427CD9472521E /* History.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C34D79ED2D864E26DEE55E0 /* History.swift */; };
 		D5EB5610538F9132EA9CADD7 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 5E7C5E232852FA22A20E20B5 /* LaunchScreen.storyboard */; };
+		DD01F4925C06A543CF111C2D /* ProviderExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = C63B91E82A3E51A5B67454BA /* ProviderExchange.swift */; };
+		DD0761ABE82E7E686FB13FFF /* SettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27B585C0A3176301D135A96 /* SettingsPage.swift */; };
 		E10000000000000000000001 /* AgentRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* AgentRuntime.swift */; };
+		E396DC23C3479F1D2629888E /* RichReply.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ED1AA3F104A2E5FB59B320B /* RichReply.swift */; };
+		EBB9D363DD5A7CDF79B27B65 /* ChatRenderer in Resources */ = {isa = PBXBuildFile; fileRef = B9BE7F335AE45A1F0073D81A /* ChatRenderer */; };
+		EFADA00B4A16A53D2F463179 /* ModelPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20374B9D83D32233F0AA648 /* ModelPicker.swift */; };
+		EFF2C6A37AC9AEF91CDECBD0 /* NSRegularExpression+Tokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1852051C70A82D187B22BA1 /* NSRegularExpression+Tokens.swift */; };
+		F2B80A8BD565E14C9C4A7216 /* ProviderProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C6B9EC401AE2FC4BE5F5FC /* ProviderProtocol.swift */; };
+		F5790E6CF66BCA9C44D96B18 /* AutoCompression.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33148371F4E3FE1207F6F4F5 /* AutoCompression.swift */; };
+		F9E1D4278E81386710EAE19D /* EKEventStore+Access.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC2F2F072A179264E522FC91 /* EKEventStore+Access.swift */; };
 		FCD25535F99899C47D49EFC2 /* RikkarsiOSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31BD3AB9E60B4C0A6AABF30E /* RikkarsiOSTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -75,61 +77,63 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		33148371F4E3FE1207F6F4F5 /* AutoCompression.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoCompression.swift; sourceTree = "<group>"; };
-		915056E0712A40EBB0A90B63 /* AndroidSample.zip */ = {isa = PBXFileReference; lastKnownFileType = archive.zip; path = Fixtures/AndroidSample.zip; sourceTree = "<group>"; };
-		80D5D81BA9F8149A21B77E22 /* AndroidImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AndroidImport.swift; sourceTree = "<group>"; };
-		5A90D8E25054D9EDE895A348 /* AndroidArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AndroidArchive.swift; sourceTree = "<group>"; };
-		DB99AD38396C095E3EA1B688 /* ReplyNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyNotifications.swift; sourceTree = "<group>"; };
-		AE2B0E5910EB41DDA95C47D5 /* PromptVariables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptVariables.swift; sourceTree = "<group>"; };
-		C63B91E82A3E51A5B67454BA /* ProviderExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderExchange.swift; sourceTree = "<group>"; };
-		A786824246AA81417569CBF9 /* ModelCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCapabilities.swift; sourceTree = "<group>"; };
-		938D2AAF632ED6E4B7177441 /* ImageStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageStudio.swift; sourceTree = "<group>"; };
-		992DE08629ADC2E35265A6E9 /* MessageSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageSearch.swift; sourceTree = "<group>"; };
-		046BE7A16C6BE4BFC04EAE5C /* MemoryRevisions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryRevisions.swift; sourceTree = "<group>"; };
-		0ED1AA3F104A2E5FB59B320B /* RichReply.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichReply.swift; sourceTree = "<group>"; };
-		B9BE7F335AE45A1F0073D81A /* ChatRenderer */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ChatRenderer; sourceTree = "<group>"; };
-		C69D38AE640B671AC9EF3CC9 /* AssistantDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantDetail.swift; sourceTree = "<group>"; };
-		96070150559183A0CD8D4353 /* ModelTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTasks.swift; sourceTree = "<group>"; };
-		E3C6B9EC401AE2FC4BE5F5FC /* ProviderProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderProtocol.swift; sourceTree = "<group>"; };
-		47CDC2E1D994A9B22CBB5499 /* ChatQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatQueue.swift; sourceTree = "<group>"; };
-		A9AEA7E1F48EA7A8836E83F4 /* ChatOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatOptions.swift; sourceTree = "<group>"; };
-		9DF6275C641AB7778509AEC5 /* ChatBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatBackup.swift; sourceTree = "<group>"; };
-		6221C16CBBC948082580672F /* LibraryPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPages.swift; sourceTree = "<group>"; };
-		A27B585C0A3176301D135A96 /* SettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPage.swift; sourceTree = "<group>"; };
-		C9E6ECEFA1CD6308DB65D2CC /* ChatPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatPreferences.swift; sourceTree = "<group>"; };
-		D20374B9D83D32233F0AA648 /* ModelPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPicker.swift; sourceTree = "<group>"; };
-		621A07553CB036D6BB7005EB /* MessageList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageList.swift; sourceTree = "<group>"; };
-		4C34D79ED2D864E26DEE55E0 /* History.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = History.swift; sourceTree = "<group>"; };
 		033D42547D8A759EDEC15513 /* ChatLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatLayout.swift; sourceTree = "<group>"; };
-		C62F2242DA61E8DAF5F347E2 /* MaterialTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialTheme.swift; sourceTree = "<group>"; };
-		2C1EDC6F9B256BEA1DFC1E83 /* MaterialSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialSheets.swift; sourceTree = "<group>"; };
-		E2E4334951C7BE30C71872C3 /* AssistantList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantList.swift; sourceTree = "<group>"; };
 		041C4A8830D14A2E00CC1A67 /* AppDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDatabase.swift; sourceTree = "<group>"; };
 		041C4A8930D14A2E00CC1A67 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		041C4A8D30D14A4C00CC1A67 /* ProviderSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderSettingsViewController.swift; sourceTree = "<group>"; };
+		046BE7A16C6BE4BFC04EAE5C /* MemoryRevisions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryRevisions.swift; sourceTree = "<group>"; };
 		04CB352C30D140070047DA6F /* RikkarsiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RikkarsiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		04CB354230D140080047DA6F /* RikkarsiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RikkarsiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		04CB354C30D140080047DA6F /* RikkarsiOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RikkarsiOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0ED1AA3F104A2E5FB59B320B /* RichReply.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichReply.swift; sourceTree = "<group>"; };
+		2C1EDC6F9B256BEA1DFC1E83 /* MaterialSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialSheets.swift; sourceTree = "<group>"; };
 		31BD3AB9E60B4C0A6AABF30E /* RikkarsiOSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RikkarsiOSTests.swift; sourceTree = "<group>"; };
+		33148371F4E3FE1207F6F4F5 /* AutoCompression.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoCompression.swift; sourceTree = "<group>"; };
 		39414FA4680E26DA46D7F874 /* Pods-RikkarsiOS.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RikkarsiOS.release.xcconfig"; path = "Target Support Files/Pods-RikkarsiOS/Pods-RikkarsiOS.release.xcconfig"; sourceTree = "<group>"; };
 		3BF28EC9C1E0DB7F9613EC03 /* Pods_RikkarsiOS.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RikkarsiOS.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		47CDC2E1D994A9B22CBB5499 /* ChatQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatQueue.swift; sourceTree = "<group>"; };
 		484163C7C23D0FA3F6F5733F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		4C34D79ED2D864E26DEE55E0 /* History.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = History.swift; sourceTree = "<group>"; };
+		5A90D8E25054D9EDE895A348 /* AndroidArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AndroidArchive.swift; sourceTree = "<group>"; };
+		621A07553CB036D6BB7005EB /* MessageList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageList.swift; sourceTree = "<group>"; };
+		6221C16CBBC948082580672F /* LibraryPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPages.swift; sourceTree = "<group>"; };
 		6FC4CC67F66AE0830A0FF473 /* ChatDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatDrawer.swift; sourceTree = "<group>"; };
 		75CDA9883C8F4182D6F69A67 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		80D5D81BA9F8149A21B77E22 /* AndroidImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AndroidImport.swift; sourceTree = "<group>"; };
 		8BF3E1979E35124C6EBC5A56 /* Pods_RikkarsiOSTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RikkarsiOSTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		8FEBD9957E6901BD5251C1C5 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
+		915056E0712A40EBB0A90B63 /* AndroidSample.zip */ = {isa = PBXFileReference; lastKnownFileType = archive.zip; path = Fixtures/AndroidSample.zip; sourceTree = "<group>"; };
 		9294BD42BDA8A7421673A7AF /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		938D2AAF632ED6E4B7177441 /* ImageStudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageStudio.swift; sourceTree = "<group>"; };
+		96070150559183A0CD8D4353 /* ModelTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTasks.swift; sourceTree = "<group>"; };
+		992DE08629ADC2E35265A6E9 /* MessageSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageSearch.swift; sourceTree = "<group>"; };
 		99C49FBC00547F057475D5FA /* MaterialNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialNavigation.swift; sourceTree = "<group>"; };
+		9DF6275C641AB7778509AEC5 /* ChatBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatBackup.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* OpenAICompatibleClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAICompatibleClient.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* ChatViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatViewController.swift; sourceTree = "<group>"; };
+		A27B585C0A3176301D135A96 /* SettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPage.swift; sourceTree = "<group>"; };
+		A786824246AA81417569CBF9 /* ModelCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCapabilities.swift; sourceTree = "<group>"; };
 		A8214AF827C5F1D001678D24 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A9AEA7E1F48EA7A8836E83F4 /* ChatOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatOptions.swift; sourceTree = "<group>"; };
+		AE2B0E5910EB41DDA95C47D5 /* PromptVariables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptVariables.swift; sourceTree = "<group>"; };
 		B4673F42225B7BD39F201470 /* Pods-RikkarsiOSTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RikkarsiOSTests.debug.xcconfig"; path = "Target Support Files/Pods-RikkarsiOSTests/Pods-RikkarsiOSTests.debug.xcconfig"; sourceTree = "<group>"; };
 		B526550329AE138993021A09 /* RikkarsiOSUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RikkarsiOSUITests.swift; sourceTree = "<group>"; };
+		B9BE7F335AE45A1F0073D81A /* ChatRenderer */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ChatRenderer; sourceTree = "<group>"; };
 		BDEA0A0BE49E6057F3E5B969 /* Pods-RikkarsiOSTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RikkarsiOSTests.release.xcconfig"; path = "Target Support Files/Pods-RikkarsiOSTests/Pods-RikkarsiOSTests.release.xcconfig"; sourceTree = "<group>"; };
+		C62F2242DA61E8DAF5F347E2 /* MaterialTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialTheme.swift; sourceTree = "<group>"; };
+		C63B91E82A3E51A5B67454BA /* ProviderExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderExchange.swift; sourceTree = "<group>"; };
+		C69D38AE640B671AC9EF3CC9 /* AssistantDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantDetail.swift; sourceTree = "<group>"; };
+		C9E6ECEFA1CD6308DB65D2CC /* ChatPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatPreferences.swift; sourceTree = "<group>"; };
+		D20374B9D83D32233F0AA648 /* ModelPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPicker.swift; sourceTree = "<group>"; };
 		D40000000000000000000002 /* DocumentOCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentOCR.swift; sourceTree = "<group>"; };
 		D40000000000000000000004 /* NativeExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeExtensions.swift; sourceTree = "<group>"; };
+		DB99AD38396C095E3EA1B688 /* ReplyNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyNotifications.swift; sourceTree = "<group>"; };
 		E10000000000000000000002 /* AgentRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRuntime.swift; sourceTree = "<group>"; };
+		E2E4334951C7BE30C71872C3 /* AssistantList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantList.swift; sourceTree = "<group>"; };
+		E3C6B9EC401AE2FC4BE5F5FC /* ProviderProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderProtocol.swift; sourceTree = "<group>"; };
 		E40672E56EE84CC78CBC0F94 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		EC2F2F072A179264E522FC91 /* EKEventStore+Access.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "EKEventStore+Access.swift"; sourceTree = "<group>"; };
+		F1852051C70A82D187B22BA1 /* NSRegularExpression+Tokens.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "NSRegularExpression+Tokens.swift"; sourceTree = "<group>"; };
 		F20AF65749C40355D36D3675 /* Pods-RikkarsiOS.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RikkarsiOS.debug.xcconfig"; path = "Target Support Files/Pods-RikkarsiOS/Pods-RikkarsiOS.debug.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -174,7 +178,6 @@
 				5A90D8E25054D9EDE895A348 /* AndroidArchive.swift */,
 				9DF6275C641AB7778509AEC5 /* ChatBackup.swift */,
 				C9E6ECEFA1CD6308DB65D2CC /* ChatPreferences.swift */,
-				041C4A8930D14A2E00CC1A67 /* KeychainStore.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -202,15 +205,6 @@
 			path = Features;
 			sourceTree = "<group>";
 		};
-		D40000000000000000000005 /* Extensions */ = {
-			isa = PBXGroup;
-			children = (
-				D40000000000000000000004 /* NativeExtensions.swift */,
-				046BE7A16C6BE4BFC04EAE5C /* MemoryRevisions.swift */,
-			);
-			path = Extensions;
-		sourceTree = "<group>";
-		};
 		04C95ABD30D1868000D9D7AC /* Home */ = {
 			isa = PBXGroup;
 			children = (
@@ -236,6 +230,10 @@
 		04C95ABF30D186DC00D9D7AC /* Utils */ = {
 			isa = PBXGroup;
 			children = (
+				041C4A8930D14A2E00CC1A67 /* KeychainStore.swift */,
+				D40000000000000000000002 /* DocumentOCR.swift */,
+				EC2F2F072A179264E522FC91 /* EKEventStore+Access.swift */,
+				F1852051C70A82D187B22BA1 /* NSRegularExpression+Tokens.swift */,
 			);
 			path = Utils;
 			sourceTree = "<group>";
@@ -291,7 +289,6 @@
 			isa = PBXGroup;
 			children = (
 				E10000000000000000000002 /* AgentRuntime.swift */,
-				D40000000000000000000002 /* DocumentOCR.swift */,
 				A10000000000000000000011 /* OpenAICompatibleClient.swift */,
 				A10000000000000000000012 /* ChatViewController.swift */,
 				33148371F4E3FE1207F6F4F5 /* AutoCompression.swift */,
@@ -323,6 +320,7 @@
 			isa = PBXGroup;
 			children = (
 				D40000000000000000000004 /* NativeExtensions.swift */,
+				046BE7A16C6BE4BFC04EAE5C /* MemoryRevisions.swift */,
 			);
 			path = Extensions;
 			sourceTree = "<group>";
@@ -350,6 +348,8 @@
 				AA1D00AA853F16C56620F059 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
+			);
+			dependencies = (
 			);
 			name = RikkarsiOS;
 			productName = RikkarsiOS;
@@ -420,7 +420,7 @@
 			);
 			mainGroup = 037AE6D2ED4AB3F68FE98D65;
 			minimizedProjectReferenceProxies = 1;
-			preferredProjectObjectVersion = 90;
+			preferredProjectObjectVersion = 77;
 			productRefGroup = 23B4571CFC38EFD4630F77F4 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -458,6 +458,8 @@
 /* Begin PBXShellScriptBuildPhase section */
 		6986AB910484FA9845EA9F3F /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
+			files = (
+			);
 			inputPaths = (
 				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
 				"${PODS_ROOT}/Manifest.lock",
@@ -467,21 +469,13 @@
 				"$(DERIVED_FILE_DIR)/Pods-RikkarsiOSTests-checkManifestLockResult.txt",
 			);
 			shellPath = /bin/sh;
-			shellScript = (
-				"diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null",
-				"if [ $? != 0 ] ; then",
-				"    # print error to STDERR",
-				"    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2",
-				"    exit 1",
-				"fi",
-				"# This output is used by Xcode 'outputs' to avoid re-running this script phase.",
-				"echo \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"",
-				"",
-			);
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
 		AA1D00AA853F16C56620F059 /* [CP] Copy Pods Resources */ = {
 			isa = PBXShellScriptBuildPhase;
+			files = (
+			);
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-RikkarsiOS/Pods-RikkarsiOS-resources-${CONFIGURATION}-input-files.xcfilelist",
 			);
@@ -490,14 +484,13 @@
 				"${PODS_ROOT}/Target Support Files/Pods-RikkarsiOS/Pods-RikkarsiOS-resources-${CONFIGURATION}-output-files.xcfilelist",
 			);
 			shellPath = /bin/sh;
-			shellScript = (
-				"\"${PODS_ROOT}/Target Support Files/Pods-RikkarsiOS/Pods-RikkarsiOS-resources.sh\"",
-				"",
-			);
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-RikkarsiOS/Pods-RikkarsiOS-resources.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
 		C9E0BAE1170BE689138ED93B /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
+			files = (
+			);
 			inputPaths = (
 				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
 				"${PODS_ROOT}/Manifest.lock",
@@ -507,17 +500,7 @@
 				"$(DERIVED_FILE_DIR)/Pods-RikkarsiOS-checkManifestLockResult.txt",
 			);
 			shellPath = /bin/sh;
-			shellScript = (
-				"diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null",
-				"if [ $? != 0 ] ; then",
-				"    # print error to STDERR",
-				"    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2",
-				"    exit 1",
-				"fi",
-				"# This output is used by Xcode 'outputs' to avoid re-running this script phase.",
-				"echo \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"",
-				"",
-			);
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
@@ -565,6 +548,8 @@
 				D40000000000000000000003 /* NativeExtensions.swift in Sources */,
 				7D399974AD1D6943B368128A /* MemoryRevisions.swift in Sources */,
 				E10000000000000000000001 /* AgentRuntime.swift in Sources */,
+				F9E1D4278E81386710EAE19D /* EKEventStore+Access.swift in Sources */,
+				EFF2C6A37AC9AEF91CDECBD0 /* NSRegularExpression+Tokens.swift in Sources */,
 			);
 		};
 		B1ACA06D6151B9C1A8DA2C76 /* Sources */ = {
@@ -614,7 +599,7 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
-		0E6198484F99816AC207CE5D /* Release configuration for PBXProject "RikkarsiOS" */ = {
+		0E6198484F99816AC207CE5D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -661,7 +646,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -671,7 +656,7 @@
 			};
 			name = Release;
 		};
-		2FC7BFA11F27A55A06FA2EFD /* Debug configuration for PBXNativeTarget "RikkarsiOSUITests" */ = {
+		2FC7BFA11F27A55A06FA2EFD /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
@@ -691,7 +676,7 @@
 			};
 			name = Debug;
 		};
-		3D50F9226C60D531955742F6 /* Debug configuration for PBXNativeTarget "RikkarsiOSTests" */ = {
+		3D50F9226C60D531955742F6 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = B4673F42225B7BD39F201470 /* Pods-RikkarsiOSTests.debug.xcconfig */;
 			buildSettings = {
@@ -705,7 +690,7 @@
 					"$(BUILT_PRODUCTS_DIR)/WCDB.swift",
 				);
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lgh.RikkarsiOSTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -719,7 +704,7 @@
 			};
 			name = Debug;
 		};
-		583AE5C40E3DF7CC5F33F08B /* Debug configuration for PBXNativeTarget "RikkarsiOS" */ = {
+		583AE5C40E3DF7CC5F33F08B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = F20AF65749C40355D36D3675 /* Pods-RikkarsiOS.debug.xcconfig */;
 			buildSettings = {
@@ -736,6 +721,7 @@
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -753,7 +739,7 @@
 			};
 			name = Debug;
 		};
-		75AB95138285A340B96393E0 /* Debug configuration for PBXProject "RikkarsiOS" */ = {
+		75AB95138285A340B96393E0 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -806,7 +792,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -817,7 +803,7 @@
 			};
 			name = Debug;
 		};
-		76897081DCE585D5CADCBA55 /* Release configuration for PBXNativeTarget "RikkarsiOS" */ = {
+		76897081DCE585D5CADCBA55 /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 39414FA4680E26DA46D7F874 /* Pods-RikkarsiOS.release.xcconfig */;
 			buildSettings = {
@@ -834,6 +820,7 @@
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -851,7 +838,7 @@
 			};
 			name = Release;
 		};
-		939414A1AEEA5F89623D0A1A /* Release configuration for PBXNativeTarget "RikkarsiOSUITests" */ = {
+		939414A1AEEA5F89623D0A1A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
@@ -871,7 +858,7 @@
 			};
 			name = Release;
 		};
-		F12E1B5878B5E07C86C9DEDC /* Release configuration for PBXNativeTarget "RikkarsiOSTests" */ = {
+		F12E1B5878B5E07C86C9DEDC /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = BDEA0A0BE49E6057F3E5B969 /* Pods-RikkarsiOSTests.release.xcconfig */;
 			buildSettings = {
@@ -885,7 +872,7 @@
 					"$(BUILT_PRODUCTS_DIR)/WCDB.swift",
 				);
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lgh.RikkarsiOSTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -905,32 +892,32 @@
 		3846827AC4ADC239CFE98960 /* Build configuration list for PBXNativeTarget "RikkarsiOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				583AE5C40E3DF7CC5F33F08B /* Debug configuration for PBXNativeTarget "RikkarsiOS" */,
-				76897081DCE585D5CADCBA55 /* Release configuration for PBXNativeTarget "RikkarsiOS" */,
+				583AE5C40E3DF7CC5F33F08B /* Debug */,
+				76897081DCE585D5CADCBA55 /* Release */,
 			);
 			defaultConfigurationName = Release;
 		};
 		416193E915B3ED7E5440EBF1 /* Build configuration list for PBXProject "RikkarsiOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				75AB95138285A340B96393E0 /* Debug configuration for PBXProject "RikkarsiOS" */,
-				0E6198484F99816AC207CE5D /* Release configuration for PBXProject "RikkarsiOS" */,
+				75AB95138285A340B96393E0 /* Debug */,
+				0E6198484F99816AC207CE5D /* Release */,
 			);
 			defaultConfigurationName = Release;
 		};
 		C460985D6FE9F07C8802E200 /* Build configuration list for PBXNativeTarget "RikkarsiOSUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				2FC7BFA11F27A55A06FA2EFD /* Debug configuration for PBXNativeTarget "RikkarsiOSUITests" */,
-				939414A1AEEA5F89623D0A1A /* Release configuration for PBXNativeTarget "RikkarsiOSUITests" */,
+				2FC7BFA11F27A55A06FA2EFD /* Debug */,
+				939414A1AEEA5F89623D0A1A /* Release */,
 			);
 			defaultConfigurationName = Release;
 		};
 		E1907B2FF7C42E8C4F536AA5 /* Build configuration list for PBXNativeTarget "RikkarsiOSTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				3D50F9226C60D531955742F6 /* Debug configuration for PBXNativeTarget "RikkarsiOSTests" */,
-				F12E1B5878B5E07C86C9DEDC /* Release configuration for PBXNativeTarget "RikkarsiOSTests" */,
+				3D50F9226C60D531955742F6 /* Debug */,
+				F12E1B5878B5E07C86C9DEDC /* Release */,
 			);
 			defaultConfigurationName = Release;
 		};

@@ -17,9 +17,11 @@ final class ModelPicker: UIViewController, UITableViewDelegate, UITableViewDataS
     self.current = current
     self.select = select
     super.init(nibName: nil, bundle: nil)
-    sheetPresentationController?.detents = [
-      .custom { context in context.maximumDetentValue * 0.75 }, .large(),
-    ]
+    if #available(iOS 16.0, *) {
+      sheetPresentationController?.detents = [.custom { $0.maximumDetentValue * 0.75 }, .large()]
+    } else {
+      sheetPresentationController?.detents = [.medium(), .large()]
+    }
     sheetPresentationController?.prefersGrabberVisible = true
     sheetPresentationController?.preferredCornerRadius = 28
   }

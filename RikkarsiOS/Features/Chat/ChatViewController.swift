@@ -380,7 +380,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         voiceSessionID = id
         SFSpeechRecognizer.requestAuthorization { [weak self] speechStatus in
             guard let self else { return }
-            AVAudioApplication.requestRecordPermission { microphoneAllowed in
+            let onPermission: @Sendable (Bool) -> Void = { microphoneAllowed in
                 DispatchQueue.main.async {
                     guard self.voiceSessionID == id else { return }
                     guard speechStatus == .authorized, microphoneAllowed else {
@@ -390,6 +390,11 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                     }
                     self.startVoiceInput()
                 }
+            }
+            if #available(iOS 17.0, *) {
+                AVAudioApplication.requestRecordPermission(completionHandler: onPermission)
+            } else {
+                AVAudioSession.sharedInstance().requestRecordPermission(onPermission)
             }
         }
     }
@@ -426,7 +431,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                         if self.voiceMode {
                             self.voiceTimeout?.cancel()
                             self.voiceTimeout = Task { [weak self] in
-                                try? await Task.sleep(for: .seconds(1.6))
+                                try? await Task.sleep(nanoseconds: 1_600_000_000)
                                 if !Task.isCancelled { self?.finishPhrase(id) }
                             }
                         }

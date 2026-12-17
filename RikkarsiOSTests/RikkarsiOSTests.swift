@@ -11,6 +11,16 @@ import UIKit
 
 final class RikkarsiOSTests: XCTestCase {
 
+    @MainActor
+    func testPromptTokensPreserveLiteralValuesAndUnicode() {
+        let template = "𠮷{{ role }}{{message}} {{ unknown }} {{ message }}"
+        let output = PromptPattern.field.replacingTokens(in: template, group: 1) {
+            $0 == "role" ? "用户" : #"$1\{role}"#
+        }
+        XCTAssertEqual(output, #"𠮷用户$1\{role} {{ unknown }} $1\{role}"#)
+        XCTAssertEqual(PromptPattern.variable.replacingTokens(in: "{user}{{USER}}") { _ in "甲" }, "甲甲")
+    }
+
     func testWCDBPersistsProviderConfigurationWithoutAPIKey() throws {
         let id = UUID().uuidString
         let provider = ProviderRecord(
