@@ -53,11 +53,13 @@ preflight() {
     if [[ -n $changes ]]; then printf '[失败] %s 有未提交改动：\n%s\n' "$branch" "$changes"; bad=1; else echo "[通过] $branch @ ${revision:0:10}"; fi
     [[ $bad == 0 ]] || fail '发布预检未通过'
     git ls-files --error-unmatch VersionUpdate.md >/dev/null || fail '版本记录未纳入 Git'
+    release_date=$today
     state="$branch|$revision|$version|$today|$team|$bundle"
 }
 
 archive_ipa() {
     local base out options archive files
+    local today=$1
     [[ -n $team && -n $bundle ]] || fail '请检查企业团队和 Bundle ID，可指定 ENTERPRISE_TEAM_ID'
     base="$HOME/RikkarsiOS-Releases"
     mkdir -p "$base"
@@ -138,7 +140,7 @@ if [[ $mode == --publish && -z $key ]]; then
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/rikkars.XXXXXXXX")
 awk '/^##([[:space:]]|$)/ {if (++n==2) exit; next} n==1 {sub(/\r$/, ""); print}' VersionUpdate.md > "$work/notes"
-archive_ipa
+archive_ipa "$release_date"
 if [[ $mode == --publish ]]; then
     step '上传前复检'
     preflight
