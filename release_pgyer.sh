@@ -1,12 +1,16 @@
 #!/bin/bash
 # RikkarsiOS 企业分发，兼容 macOS 自带 Bash 3.2。
 set +x
-set -euo pipefail
+if [ -z "${BASH_VERSION:-}" ] || [ -o posix ]; then exec /bin/bash "$0" "$@"; fi
+set -Eeuo pipefail
 umask 077
-fail() { printf '停止执行：%s\n' "$*" >&2; exit 1; }
-usage() { printf '%s\n' './release_pgyer.sh --check     仅预检' './release_pgyer.sh --archive   预检并导出企业 IPA' './release_pgyer.sh --publish   预检、导出并上传蒲公英（邀请安装）'; }
-mode=${1:-}
-[[ $# == 1 ]] || { usage; exit 2; }
+stage=初始化
+step() { stage=$1; printf '\n[%s]\n' "$stage"; }
+fail() { printf '[中断] %s：%s\n' "$stage" "$*" >&2; exit 1; }
+trap 'rc=$?; printf "[中断] %s，退出码 %s，脚本第 %s 行。请查看上方错误。\n" "$stage" "$rc" "$LINENO" >&2; exit "$rc"' ERR
+usage() { printf '%s\n' 'sh release_pgyer.sh  自动预检、打包、发布（邀请安装）' '可选参数 --check 仅预检，--archive 仅打包，--publish 完整发布'; }
+mode=${1---publish}
+[[ $# -le 1 ]] || { usage; exit 2; }
 case "$mode" in
     --check|--archive|--publish) ;;
     -h|--help) usage; exit 0 ;;
@@ -18,15 +22,15 @@ cd "$(dirname "$0")"
 app=RikkarsiOS
 build=(xcodebuild -workspace "$app.xcworkspace" -scheme "$app" -configuration Release -destination generic/platform=iOS)
 if [[ -n ${ENTERPRISE_TEAM_ID:-} ]]; then build+=("DEVELOPMENT_TEAM=$ENTERPRISE_TEAM_ID"); fi
-work=$(mktemp -d "${TMPDIR:-/tmp}/rikkars.XXXXXXXX")
+work=''
 cleanup() {
     rm -f "$work"/{settings,notes,info,profile,token,result,signature,session,object}
     rmdir "$work" || printf '临时目录未能移除，请检查 %s\n' "$work" >&2
 }
-trap cleanup EXIT
+trap 'if [[ -n $work ]]; then cleanup; fi' EXIT
 trap 'exit 130' INT TERM HUP
 value() { plutil -extract "$2" raw -o - "$1"; }
-setting() { awk -v k="$1" '$1==k && $2=="=" {print $3; exit}' "$work/settings"; }
+setting() { awk -v k="$1" '$1==k && $2=="=" {print $3; exit}' <<< "$settings"; }
 
 # 第一条二级标题为最新版本，遇到下一条即结束。
 preflight() {
@@ -38,15 +42,15 @@ preflight() {
     pattern='^##[[:space:]]+([0-9]+(\.[0-9]+){0,2})[[:space:]]+([0-9]{4}-[0-9]{2}-[0-9]{2})[[:space:]]*$'
     [[ $title =~ $pattern ]] || fail '首个二级标题应形如 ## 1.0.0  2026-12-18'
     recorded=${BASH_REMATCH[1]}; day=${BASH_REMATCH[3]}
-    awk '/^##([[:space:]]|$)/ {if (++n==2) exit; next} n==1 {sub(/\r$/, ""); print}' VersionUpdate.md > "$work/notes"
-    "${build[@]}" -showBuildSettings | awk '/^Build settings for action / {active=($NF=="RikkarsiOS:"); next} active' > "$work/settings"
+    local settings
+    settings=$("${build[@]}" -showBuildSettings | awk '/^Build settings for action / {active=($NF=="RikkarsiOS:"); next} active') || fail 'Xcode 无法读取 Release 配置，请检查上方错误'
     version=$(setting MARKETING_VERSION); team=$(setting DEVELOPMENT_TEAM); bundle=$(setting PRODUCT_BUNDLE_IDENTIFIER)
     [[ -n $version ]] || fail '无法读取主应用 Release 版本'
     today=$(TZ=Asia/Shanghai date +%F)
     changes=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
     if [[ $recorded == "$version" ]]; then echo "[通过] 版本 $version"; else echo "[失败] 记录 $recorded / Release $version"; bad=1; fi
     if [[ $day == "$today" ]]; then echo "[通过] 北京日期 $today"; else echo "[失败] 记录 $day / 北京日期 $today"; bad=1; fi
-    if [[ -n $changes ]]; then echo "[失败] $branch 有未提交改动，请检查 git status --short"; bad=1; else echo "[通过] $branch @ ${revision:0:10}"; fi
+    if [[ -n $changes ]]; then printf '[失败] %s 有未提交改动：\n%s\n' "$branch" "$changes"; bad=1; else echo "[通过] $branch @ ${revision:0:10}"; fi
     [[ $bad == 0 ]] || fail '发布预检未通过'
     git ls-files --error-unmatch VersionUpdate.md >/dev/null || fail '版本记录未纳入 Git'
     state="$branch|$revision|$version|$today|$team|$bundle"
@@ -66,8 +70,11 @@ archive_ipa() {
     plutil -insert teamID -string "$team" "$options"
     plutil -insert destination -string export "$options"
     plutil -insert manageAppVersionAndBuildNumber -bool NO "$options"
-    "${build[@]}" -allowProvisioningUpdates -archivePath "$archive" archive
-    xcodebuild -exportArchive -allowProvisioningUpdates -archivePath "$archive" -exportPath "$out/Export" -exportOptionsPlist "$options"
+    step 'Xcode Archive'
+    "${build[@]}" -allowProvisioningUpdates -archivePath "$archive" archive || fail '归档失败，请查看上方 Xcode 编译或签名错误'
+    step '导出企业 IPA'
+    xcodebuild -exportArchive -allowProvisioningUpdates -archivePath "$archive" -exportPath "$out/Export" -exportOptionsPlist "$options" || fail '导出失败，请核对企业团队、证书和描述文件，详见上方 Xcode 错误'
+    step '校验 IPA 版本和企业签名'
     files=("$out/Export/"*.ipa)
     [[ ${#files[@]} == 1 && -f ${files[0]} ]] || fail '未找到唯一 IPA'
     ipa=${files[0]}
@@ -93,11 +100,12 @@ publish_ipa() {
     value "$token" data.params.signature | tr -d '\r\n' > "$work/signature"
     value "$token" data.params.x-cos-security-token | tr -d '\r\n' > "$work/session"
     printf '%s' "$object" > "$work/object"
+    step '上传企业 IPA 到蒲公英'
     status=$("${http[@]}" --max-time 900 -o /dev/null -w '%{http_code}' \
         -F "key=<$work/object" -F "signature=<$work/signature" -F "x-cos-security-token=<$work/session" \
         -F "file=@\"$ipa\";type=application/octet-stream" "$endpoint")
     [[ $status == 204 ]] || fail "上传未确认，HTTP $status"
-    echo '文件已发送，等待蒲公英确认发布。'
+    step '文件已发送，等待蒲公英确认发布'
     deadline=$((SECONDS + 300))
     while (( SECONDS < deadline )); do
         printf '%s' "$key" | "${http[@]}" --max-time 25 -G --data-urlencode '_api_key@-' \
@@ -119,18 +127,24 @@ publish_ipa() {
     fail '发布状态查询超时，请先核对后台再重试'
 }
 
+step '发布预检'
 preflight
 [[ $mode != --check ]] || exit 0
 initial=$state
+step '准备打包和发布配置'
 if [[ $mode == --publish && -z $key ]]; then
     [[ -t 0 ]] || fail '请配置 PGYER_API_KEY'
     IFS= read -r -s -p '蒲公英 API Key（隐藏输入）: ' key
     echo
     [[ -n $key ]] || fail '未输入 API Key'
 fi
+work=$(mktemp -d "${TMPDIR:-/tmp}/rikkars.XXXXXXXX")
+awk '/^##([[:space:]]|$)/ {if (++n==2) exit; next} n==1 {sub(/\r$/, ""); print}' VersionUpdate.md > "$work/notes"
 archive_ipa
 if [[ $mode == --publish ]]; then
+    step '上传前复检'
     preflight
     [[ $initial == "$state" ]] || fail '打包期间分支、提交或配置发生变化'
+    step '获取蒲公英上传凭证'
     publish_ipa
 fi

@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0411B81330D388C900595720 /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = 0411B81230D388C900595720 /* README.md */; };
 		0411B81530D3892800595720 /* VersionUpdate.md in Resources */ = {isa = PBXBuildFile; fileRef = 0411B81430D3892800595720 /* VersionUpdate.md */; };
+		0411B81730D4D4EB00595720 /* release_pgyer.sh in Resources */ = {isa = PBXBuildFile; fileRef = 0411B81630D4D4EB00595720 /* release_pgyer.sh */; };
 		041C4A8B30D14A2E00CC1A67 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041C4A8930D14A2E00CC1A67 /* KeychainStore.swift */; };
 		041C4A8C30D14A2E00CC1A67 /* AppDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041C4A8830D14A2E00CC1A67 /* AppDatabase.swift */; };
 		041C4A9030D14A4C00CC1A67 /* ProviderSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041C4A8D30D14A4C00CC1A67 /* ProviderSettingsViewController.swift */; };
@@ -82,6 +83,7 @@
 		033D42547D8A759EDEC15513 /* ChatLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatLayout.swift; sourceTree = "<group>"; };
 		0411B81230D388C900595720 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		0411B81430D3892800595720 /* VersionUpdate.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = VersionUpdate.md; sourceTree = "<group>"; };
+		0411B81630D4D4EB00595720 /* release_pgyer.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = release_pgyer.sh; sourceTree = "<group>"; };
 		041C4A8830D14A2E00CC1A67 /* AppDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDatabase.swift; sourceTree = "<group>"; };
 		041C4A8930D14A2E00CC1A67 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		041C4A8D30D14A4C00CC1A67 /* ProviderSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderSettingsViewController.swift; sourceTree = "<group>"; };
@@ -173,6 +175,7 @@
 			children = (
 				0411B81230D388C900595720 /* README.md */,
 				0411B81430D3892800595720 /* VersionUpdate.md */,
+				0411B81630D4D4EB00595720 /* release_pgyer.sh */,
 				138ACCCF6F1863BCA6C679A7 /* RikkarsiOS */,
 				BF6E706A901CBB4A152F765B /* RikkarsiOSTests */,
 				42146303C593D62BCD6E051E /* RikkarsiOSUITests */,
@@ -456,6 +459,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0411B81730D4D4EB00595720 /* release_pgyer.sh in Resources */,
 				0411B81530D3892800595720 /* VersionUpdate.md in Resources */,
 				2A956280C4ED8ED321356227 /* Assets.xcassets in Resources */,
 				EBB9D363DD5A7CDF79B27B65 /* ChatRenderer in Resources */,
