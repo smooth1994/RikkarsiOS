@@ -96,7 +96,18 @@ struct ChatCompletionResult {
     var signedThinking: [SignedThinking]?
 }
 
-struct InlineMedia: Codable {
+extension ProviderRecord {
+    var astraVideo: Bool { api == .openAI && model.lowercased() == "gpt-6.3-astra" }
+}
+
+struct InlineMedia: Codable, Sendable {
+    nonisolated static func shortMovie(_ url: URL) -> InlineMedia? {
+        let formats = ["mp4":"video/mp4", "mov":"video/quicktime", "m4v":"video/x-m4v"]
+        guard url.isFileURL, let mime = formats[url.pathExtension.lowercased()],
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              (1...14_000_000).contains(size), let bytes = try? Data(contentsOf: url), bytes.count == size else { return nil }
+        return InlineMedia(name: url.lastPathComponent, mime: mime, data: bytes)
+    }
     let name: String
     let mime: String
     let data: Data
@@ -255,6 +266,67 @@ struct OpenAICompatibleClient {
         return request
     }
 
+    // 仅上传本轮视频，历史消息保留文本。文件和分析请求使用同一个提供商。
+    static func movieBody(model: String, turns: [ChatTurn], fileID: String) -> JSONObject {
+        var input: [JSONObject] = []
+        for (index, turn) in turns.enumerated() where ["system", "user", "assistant"].contains(turn.role) {
+            let parts = turn.content as? [JSONObject] ?? []
+            let text = turn.content as? String ?? parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            if index == turns.count - 1 {
+                var content: [JSONObject] = [["type":"input_video_reference", "execution":"server", "file_id":fileID],
+                  ["type":"input_text", "text":text.isEmpty ? "请描述视频内容。" : text]]
+                for part in parts {
+                    if let image = part["image_url"] as? JSONObject, let url = image["url"] as? String {
+                        content.append(["type":"input_image", "image_url":url])
+                    }
+                }
+                input.append(["role":"user", "content":content])
+            } else if !text.isEmpty { input.append(["role":turn.role, "content":text]) }
+        }
+        return ["model":model, "input":input, "store":false, "stream":false,
+                "tools":[["type":"video_read", "execution":"server"]]]
+    }
+
+    private func analyzeMovie(_ provider: ProviderRecord, _ turns: [ChatTurn], _ parts: [JSONObject]) async throws -> ChatCompletionResult {
+        guard let root = URL(string: provider.baseURL), root.scheme?.lowercased() == "https", root.host != nil,
+              root.user == nil, root.password == nil, root.query == nil, root.fragment == nil else { throw ClientError.invalidURL }
+        let media = parts.compactMap { $0["inlineData"] as? JSONObject }
+        let types = ["video/mp4":"mp4", "video/quicktime":"mov", "video/x-m4v":"m4v"]
+        guard media.count == 1, let mime = media.first?["mimeType"] as? String, let ext = types[mime],
+              let encoded = media.first?["data"] as? String, let bytes = Data(base64Encoded: encoded),
+              (1...14_000_000).contains(bytes.count) else { throw ClientError.service("请选择一个不超过 14 MB 的视频。") }
+        let key = try KeychainStore().value(for: "provider.\(provider.id).api_key")
+        let guardDelegate = ProviderRedirectGuard()
+        func post(_ path: String, _ type: String, _ body: Data) async throws -> JSONObject {
+            try Task.checkCancellation()
+            var request = URLRequest(url: root.appendingPathComponent(path), timeoutInterval: 300)
+            request.httpMethod = "POST"
+            request.httpShouldHandleCookies = false
+            request.setValue(type, forHTTPHeaderField: "Content-Type")
+            provider.api.authenticate(&request, key: key)
+            request.httpBody = body
+            let (data, response) = try await session.data(for: request, delegate: guardDelegate)
+            guard let http = response as? HTTPURLResponse else { throw ClientError.invalidStream }
+            guard (200..<300).contains(http.statusCode) else {
+                throw ClientError.httpStatus(http.statusCode, "请确认提供商支持 /\(path) 和视频理解权限。")
+            }
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? JSONObject else { throw ClientError.invalidStream }
+            return json
+        }
+        let boundary = UUID().uuidString
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\nuser_data\r\n--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"video.\(ext)\"\r\nContent-Type: \(mime)\r\n\r\n".utf8)
+        body.append(bytes)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let upload = try await post("files", "multipart/form-data; boundary=\(boundary)", body)
+        guard let id = upload["id"] as? String, !id.isEmpty else { throw ClientError.service("视频上传未返回文件 ID。") }
+        let payload = Self.movieBody(model: provider.model, turns: turns, fileID: id)
+        let response = try await post("responses", "application/json", JSONSerialization.data(withJSONObject: payload))
+        let output = response["output"] as? [JSONObject] ?? []
+        let text = output.flatMap { $0["content"] as? [JSONObject] ?? [] }.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        guard !text.isEmpty else { throw ClientError.service("视频分析未返回文字，请确认中转平台支持 video_read。") }
+        return ChatCompletionResult(model: provider.model, text: text, toolCalls: [])
+    }
+
     func stream(
         provider: ProviderRecord,
         turns: [ChatTurn],
@@ -264,10 +336,21 @@ struct OpenAICompatibleClient {
         selectedModel: String? = nil,
         reasoning: String? = nil,
         search: Bool = false,
+        allowVideoUpload: Bool = false,
         onReasoning: ((String) -> Void)? = nil,
         onDelta: (String) -> Void
     ) async throws -> ChatCompletionResult {
         let provider = try AppDatabase.shared.provider(id: provider.id) ?? provider
+        var active = provider
+        active.model = selectedModel ?? provider.model
+        if allowVideoUpload, active.astraVideo, let last = turns.last, last.role == "user",
+           let parts = last.content as? [JSONObject], parts.contains(where: { $0["inlineData"] != nil }) {
+            let context = requestTurns(turns, assistant: assistant, additionalSystemContext: additionalSystemContext)
+                .map(PromptVariables(provider: active, assistant: assistant).apply)
+            let result = try await analyzeMovie(active, context, parts)
+            onDelta(result.text)
+            return result
+        }
         let request = try makeRequest(provider: provider, turns: turns, assistant: assistant, additionalSystemContext: additionalSystemContext, tools: tools, selectedModel: selectedModel, reasoning: reasoning, search: search)
         let started = Date()
         let (bytes, response) = try await session.bytes(for: request)

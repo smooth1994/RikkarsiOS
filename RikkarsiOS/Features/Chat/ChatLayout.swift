@@ -481,10 +481,10 @@ extension ChatViewController {
 extension ChatViewController: PHPickerViewControllerDelegate, UIImagePickerControllerDelegate,
   UINavigationControllerDelegate
 {
-  func pickPhotos() {
+  func pickPhotos(video: Bool = false) {
     var config = PHPickerConfiguration()
-    config.filter = .images
-    config.selectionLimit = pickingImage == nil ? 0 : 1
+    config.filter = video ? .videos : .images
+    config.selectionLimit = video || pickingImage != nil ? 1 : 0
     config.selection = .ordered
     let picker = PHPickerViewController(configuration: config)
     picker.delegate = self
@@ -521,6 +521,19 @@ extension ChatViewController: PHPickerViewControllerDelegate, UIImagePickerContr
       }
       var failures = 0
       for result in results {
+        if destination == nil, result.itemProvider.hasItemConformingToTypeIdentifier("public.movie") {
+          let movie: InlineMedia? = await withCheckedContinuation { continuation in
+            result.itemProvider.loadFileRepresentation(forTypeIdentifier: "public.movie") { url, _ in
+              continuation.resume(returning: url.flatMap { InlineMedia.shortMovie($0) })
+            }
+          }
+          if let movie, provider.api == .google || (provider.astraVideo && pendingMedia.isEmpty) {
+            pendingMedia.append(movie)
+          } else {
+            notice("请检查当前模型和附件。Astra 每条消息限一个视频，支持 14 MB 内的 MP4、MOV 或 M4V。")
+          }
+          continue
+        }
         let image: UIImage? = await withCheckedContinuation { continuation in
           result.itemProvider.loadObject(ofClass: UIImage.self) { object, _ in
             continuation.resume(returning: object as? UIImage)

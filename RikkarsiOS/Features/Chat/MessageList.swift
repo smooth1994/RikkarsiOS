@@ -1,4 +1,16 @@
 import AVFoundation
+import AVKit
+
+extension ChatViewController {
+  static func videoLinks(_ text: String) -> [URL] {
+    guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+    return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+      guard let url = match.url, url.scheme?.lowercased() == "https", url.host != nil,
+        url.user == nil, url.password == nil, ["mp4", "mov", "m4v", "m3u8"].contains(url.pathExtension.lowercased()) else { return nil }
+      return url
+    }
+  }
+}
 import SnapKit
 import UIKit
 
@@ -206,6 +218,16 @@ extension ChatViewController {
       row.addArrangedSubview(rich)
     } else {
       row.addArrangedSubview(text)
+    }
+    if item.role == "assistant" {
+      for url in Self.videoLinks(item.content).prefix(5) {
+        let play = UI.pill("播放视频 · " + (url.host ?? ""), symbol: "play.circle") { [weak self] in
+          let screen = AVPlayerViewController()
+          screen.player = AVPlayer(url: url)
+          self?.present(screen, animated: true) { screen.player?.play() }
+        }
+        row.addArrangedSubview(play)
+      }
     }
     if let translation = info.translation {
       row.addArrangedSubview(UI.label(translation, 15, color: Ink.onSurfaceVariant, lines: 0))

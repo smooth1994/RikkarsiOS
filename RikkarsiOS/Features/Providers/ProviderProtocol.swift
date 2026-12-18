@@ -2,6 +2,89 @@ import Foundation
 
 typealias JSONObject = [String: Any]
 
+// 预设只提供初始值，保存仍使用原有协议、名称和根地址。
+struct ProviderPreset {
+  let name: String
+  let root: String
+  let api: ProviderProtocol
+
+  static let options: [Self] = [
+    .init(name: "OpenAI", root: "https://api.openai.com/v1", api: .openAI),
+    .init(name: "Claude", root: "https://api.anthropic.com/v1", api: .claude),
+    .init(name: "Google Gemini", root: "https://generativelanguage.googleapis.com/v1beta", api: .google),
+    .init(name: "DeepSeek", root: "https://api.deepseek.com", api: .openAI),
+    .init(name: "通义千问（北京）", root: "https://dashscope.aliyuncs.com/compatible-mode/v1", api: .openAI),
+    .init(name: "智谱 AI", root: "https://open.bigmodel.cn/api/paas/v4", api: .openAI),
+    .init(name: "月之暗面", root: "https://api.moonshot.cn/v1", api: .openAI),
+    .init(name: "硅基流动", root: "https://api.siliconflow.cn/v1", api: .openAI),
+    .init(name: "OpenRouter", root: "https://openrouter.ai/api/v1", api: .openAI)
+  ]
+}
+
+struct ProviderFormError: LocalizedError {
+  let message: String
+  init(_ message: String) { self.message = message }
+  var errorDescription: String? { message }
+}
+
+@MainActor enum ProviderCheck {
+  static func headers(_ rows: [(String, String)]) throws -> [String: String] {
+    var fields = [String: String]()
+    var seen = Set<String>()
+    for (raw, value) in rows {
+      let name = raw.trimmingCharacters(in: .whitespaces)
+      if name.isEmpty && value.isEmpty { continue }
+      guard name.range(of: #"\A[!#$%&'*+.^_`|~0-9A-Za-z-]+\z"#, options: .regularExpression) != nil,
+            value.rangeOfCharacter(from: .controlCharacters) == nil else {
+        throw ProviderFormError("检查请求头名称和内容，不能包含换行符。")
+      }
+      guard seen.insert(name.lowercased()).inserted else { throw ProviderFormError("请求头名称重复，请合并后再试。") }
+      fields[name] = value
+    }
+    return fields
+  }
+
+  static func request(api: ProviderProtocol, root: String, key: String, headers: [String: String], model: String?, extra: JSONObject) throws -> URLRequest {
+    let url = try api.endpoint(root, model: model, stream: false)
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let model {
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      var body = try api.body(model: model, turns: [ChatTurn(role: "user", content: "只回复 OK")], assistant: nil, tools: [], reasoning: nil, search: false, custom: extra)
+      if api != .google { body["stream"] = false }
+      if api == .claude && extra["max_tokens"] == nil && extra["thinking"] == nil { body["max_tokens"] = 32 }
+      request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    }
+    for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+    api.authenticate(&request, key: key)
+    return request
+  }
+
+  static func validate(_ data: Data, status: Int, api: ProviderProtocol, catalog: Bool) throws -> [String] {
+    switch status {
+    case 401, 403: throw ProviderFormError("认证失败，请检查 API Key、所属区域和模型权限。")
+    case 404: throw ProviderFormError("找不到接口，请核对根地址、协议和模型 ID。")
+    case 429: throw ProviderFormError("请求过于频繁或额度不足，请检查用量。")
+    case 200..<300: break
+    default: throw ProviderFormError("请求失败（HTTP \(status)），请检查地址、模型及附加参数。")
+    }
+    guard let json = try? JSONSerialization.jsonObject(with: data) as? JSONObject, json["error"] == nil else {
+      throw ProviderFormError("服务返回异常，检查地址与协议是否匹配。")
+    }
+    if catalog {
+      let models = api.models(json)
+      guard !models.isEmpty else { throw ProviderTransferError.noModels }
+      return models
+    }
+    let field = api == .openAI ? "choices" : api == .claude ? "content" : "candidates"
+    guard let first = (json[field] as? [JSONObject])?.first,
+          api == .openAI ? first["message"] is JSONObject : api == .google ? first["content"] is JSONObject : first["type"] is String
+    else { throw ProviderFormError("未收到有效模型回复，请检查模型及协议。") }
+    return []
+  }
+}
+
 extension ProviderRecord {
   var api: ProviderProtocol { ProviderProtocol(rawValue: apiType ?? "") ?? .openAI }
 }

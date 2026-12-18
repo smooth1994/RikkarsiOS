@@ -10,6 +10,81 @@ import UIKit
 @testable import RikkarsiOS
 
 final class RikkarsiOSTests: XCTestCase {
+    @MainActor func testProviderEditorKeepsCollapsedConfiguration() throws {
+        let provider = ProviderRecord(id: UUID().uuidString, name: "原配置", baseURL: "https://example.com/v1", model: "demo", createdAt: 1, apiType: "openAI")
+        let config = ProviderRequestConfigurationRecord(providerID: provider.id, headersJSON: #"{"X-Project":"sample"}"#, bodyJSON: #"{"extra":{"enabled":true}}"#)
+        let editor = ProviderEditorViewController(provider: provider, apiKey: "", requestConfiguration: config)
+        editor.loadViewIfNeeded()
+        editor.view.frame = CGRect(x: 0, y: 0, width: 375, height: 667)
+        editor.view.layoutIfNeeded()
+        func lookup(_ view: UIView, _ id: String) -> UIView? {
+            if view.accessibilityIdentifier == id { return view }
+            for child in view.subviews { if let match = lookup(child, id) { return match } }
+            return nil
+        }
+        let advanced = try XCTUnwrap(lookup(editor.view, "provider.advanced") as? UIButton)
+        let group = try XCTUnwrap(lookup(editor.view, "provider.body")?.superview)
+        XCTAssertTrue(group.isHidden)
+        advanced.sendActions(for: .touchUpInside)
+        XCTAssertFalse(group.isHidden)
+        advanced.sendActions(for: .touchUpInside)
+        var saved = false
+        editor.onSave = { record, _, headers, body, _ in
+            XCTAssertEqual(record.id, provider.id)
+            XCTAssertEqual(record.baseURL, provider.baseURL)
+            XCTAssertEqual(try? JSONDecoder().decode([String:String].self, from: Data(headers.utf8)), ["X-Project":"sample"])
+            XCTAssertEqual(body, config.bodyJSON)
+            saved = true
+        }
+        let button = try XCTUnwrap(editor.navigationItem.rightBarButtonItem)
+        _ = editor.perform(try XCTUnwrap(button.action), with: button)
+        XCTAssertTrue(saved)
+    }
+
+    @MainActor func testMovieInput() throws {
+        let turn = ChatTurn(role: "user", content: [["text":"分析视频"], ["inlineData":["data":"unused"]]] as [JSONObject])
+        let body = OpenAICompatibleClient.movieBody(model:"gpt-6.3-astra", turns:[turn, turn], fileID:"file-test")
+        let input = try XCTUnwrap(body["input"] as? [JSONObject])
+        XCTAssertEqual(input.first?["content"] as? String, "分析视频")
+        let parts = try XCTUnwrap(input.last?["content"] as? [JSONObject])
+        XCTAssertEqual(parts.first?["file_id"] as? String, "file-test")
+        XCTAssertEqual(parts.first?["type"] as? String, "input_video_reference")
+        XCTAssertEqual((body["tools"] as? [JSONObject])?.first?["type"] as? String, "video_read")
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(body))
+    }
+
+    @MainActor func testVideoLinks() {
+        let urls = ChatViewController.videoLinks("https://example.org/video.MP4?t=1 https://example.org/page http://example.org/movie.mov")
+        XCTAssertEqual(urls.map(\.absoluteString), ["https://example.org/video.MP4?t=1"])
+    }
+
+    @MainActor func testPresetRequests() throws {
+        XCTAssertEqual(Set(ProviderPreset.options.map(\.root)).count, 9)
+        for preset in ProviderPreset.options {
+            let request = try ProviderCheck.request(api: preset.api, root: preset.root, key: "", headers: ["X-Project": "demo"], model: "example", extra: ["custom": 7])
+            XCTAssertEqual(request.url?.scheme, "https")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Project"), "demo")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? JSONObject)
+            XCTAssertEqual(body["custom"] as? Int, 7)
+            if preset.api == .google { XCTAssertTrue(request.url!.path.hasSuffix(":generateContent")) }
+            else { XCTAssertEqual(body["stream"] as? Bool, false); XCTAssertEqual(body["model"] as? String, "example") }
+        }
+    }
+
+    @MainActor func testExtraHeaders() throws {
+        XCTAssertEqual(try ProviderCheck.headers([("", ""), (" X-Project ", "abc")]), ["X-Project": "abc"])
+        XCTAssertThrowsError(try ProviderCheck.headers([("X-ID", "1"), ("x-id", "2")]))
+        XCTAssertThrowsError(try ProviderCheck.headers([("X-ID", "a\nb")]))
+    }
+
+    @MainActor func testConnectionResponseChecks() throws {
+        for (api, json) in [(ProviderProtocol.openAI, #"{"choices":[{"message":{"content":"OK"}}]}"#), (.claude, #"{"content":[{"type":"text","text":"OK"}]}"#), (.google, #"{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}"#)] {
+            XCTAssertNoThrow(try ProviderCheck.validate(Data(json.utf8), status: 200, api: api, catalog: false))
+            XCTAssertThrowsError(try ProviderCheck.validate(Data(json.utf8), status: 401, api: api, catalog: false))
+            XCTAssertThrowsError(try ProviderCheck.validate(Data("{}".utf8), status: 200, api: api, catalog: false))
+        }
+    }
+
 
     @MainActor
     func testPromptTokensPreserveLiteralValuesAndUnicode() {

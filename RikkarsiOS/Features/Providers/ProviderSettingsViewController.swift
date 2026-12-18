@@ -212,11 +212,9 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
             return
         }
         let editor = ProviderEditorViewController(provider: provider, apiKey: apiKey, requestConfiguration: requestConfiguration)
-        editor.onSave = { [weak self] record, newAPIKey, headersJSON, bodyJSON, tags in
+        editor.onSave = { [weak self, weak editor] record, newAPIKey, headersJSON, bodyJSON, tags in
             do {
-                if let provider { ChatPreferences.rememberModel(provider) }
                 try AppDatabase.shared.save(record)
-                ChatPreferences.rememberModel(record)
                 UserDefaults.standard.set(tags, forKey: "providerTags.\(record.id)")
                 try AppDatabase.shared.save(ProviderRequestConfigurationRecord(
                     providerID: record.id,
@@ -228,10 +226,12 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
                 } else {
                     try KeychainStore().set(newAPIKey, for: "provider.\(record.id).api_key")
                 }
+                editor?.commitCatalog()
+                ChatPreferences.rememberModel(record)
                 self?.reloadProviders()
                 self?.navigationController?.popViewController(animated: true)
             } catch {
-                self?.showError("保存失败：\(error.localizedDescription)")
+                editor?.notice("保存失败", error.localizedDescription)
             }
         }
         navigationController?.pushViewController(editor, animated: true)
@@ -451,7 +451,7 @@ final class FavoriteModelsViewController: UIViewController, UITableViewDataSourc
 }
 
 @MainActor
-private final class ProviderEditorViewController: UIViewController {
+final class ProviderEditorViewController: UIViewController {
     var onSave: ((ProviderRecord, String, String, String, [String]) -> Void)?
     private let provider: ProviderRecord?
     private let draftProviderID = UUID().uuidString
@@ -466,7 +466,21 @@ private final class ProviderEditorViewController: UIViewController {
         field.textContentType = .password
         return field
     }()
-    private let headersView = UITextView()
+    private let headerRows = UIStackView()
+    private let advanced = UIStackView()
+    private let disclosure = UIButton(type: .system)
+    private let preset = UIButton(type: .system)
+    private let check = UIButton(type: .system)
+    private let status = ProviderEditorViewController.label("")
+    private var pending: Task<Void, Never>?
+    private var loadedHeaders: String = "{}"
+    private var catalog: [String]?
+    private var favoriteDraft: Set<String>?
+    private var originalHost: String?
+    private var authorizedHost: String?
+    private var root: String { (urlField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var key: String { (keyField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var modelID: String { (modelField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
     private let bodyView = UITextView()
     private let kind = UISegmentedControl(items: ProviderProtocol.allCases.map(\.title))
     private var api: ProviderProtocol { ProviderProtocol.allCases[kind.selectedSegmentIndex] }
@@ -482,8 +496,11 @@ private final class ProviderEditorViewController: UIViewController {
         tagsField.text = provider.flatMap { UserDefaults.standard.stringArray(forKey: "providerTags.\($0.id)")?.joined(separator: ", ") }
         discoverModelsButton.setTitle("获取模型目录", for: .normal)
         keyField.text = apiKey
-        headersView.text = requestConfiguration.headersJSON
+        loadedHeaders = requestConfiguration.headersJSON
         bodyView.text = requestConfiguration.bodyJSON
+        originalHost = provider?.baseURL
+        authorizedHost = originalHost
+        if provider == nil { keyField.placeholder = "填写服务商提供的密钥" }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -500,16 +517,84 @@ private final class ProviderEditorViewController: UIViewController {
         discoverModelsButton.contentHorizontalAlignment = .left
         discoverModelsButton.addTarget(self, action: #selector(discoverModels), for: .touchUpInside)
 
+        preset.accessibilityIdentifier = "provider.preset"
+        preset.showsMenuAsPrimaryAction = true
+        preset.contentHorizontalAlignment = .leading
+        preset.configuration = .tinted()
+        preset.menu = UIMenu(children: ProviderPreset.options.map { item in
+            UIAction(title: item.name) { [weak self] _ in self?.choose(item) }
+        } + [UIAction(title: "自定义服务") { [weak self] _ in self?.choose(nil) }])
+        preset.setTitle((ProviderPreset.options.first { $0.root == root && $0.api == api }?.name ?? (provider == nil ? "选择提供商" : "自定义服务")) + "  ▾", for: .normal)
+        kind.isHidden = provider == nil || ProviderPreset.options.contains { $0.root == root && $0.api == api }
+        keyField.accessibilityIdentifier = "provider.key"
+        let eye = UIButton(type: .system)
+        eye.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+        eye.accessibilityLabel = "显示密钥"
+        eye.setImage(UIImage(systemName: "eye"), for: .normal)
+        eye.addAction(UIAction { [weak self, weak eye] _ in
+            guard let self else { return }
+            keyField.isSecureTextEntry.toggle()
+            eye?.accessibilityLabel = keyField.isSecureTextEntry ? "显示密钥" : "隐藏密钥"
+            eye?.setImage(UIImage(systemName: keyField.isSecureTextEntry ? "eye" : "eye.slash"), for: .normal)
+        }, for: .touchUpInside)
+        keyField.rightView = eye
+        keyField.rightViewMode = .always
+        headerRows.axis = .vertical
+        headerRows.spacing = 8
+        advanced.axis = .vertical
+        advanced.spacing = 10
+        let add = UIButton(type: .system)
+        add.setTitle("＋ 添加请求头", for: .normal)
+        add.addAction(UIAction { [weak self] _ in self?.addHeader() }, for: .touchUpInside)
+        [Self.label("只有服务商要求时才需要配置。附加参数也会用于图片生成。"), Self.label("标签"), tagsField,
+         Self.label("额外请求头 · 请将 API Key 填在上方钥匙串字段"), headerRows, add,
+         Self.label("附加请求参数（JSON 对象，可留空）"), bodyView,
+         Self.label("温度、Top P 和最大输出长度可在助手设置中调整。")].forEach { advanced.addArrangedSubview($0) }
+        disclosure.accessibilityIdentifier = "provider.advanced"
+        disclosure.contentHorizontalAlignment = .leading
+        disclosure.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            view.endEditing(true)
+            setExpanded(advanced.isHidden)
+        }, for: .touchUpInside)
+        if let fields = try? JSONDecoder().decode([String:String].self, from: Data(loadedHeaders.utf8)) {
+            for name in fields.keys.sorted() { addHeader(name, fields[name] ?? "") }
+        } else if !loadedHeaders.isEmpty {
+            addHeader("", loadedHeaders)
+        }
+        setExpanded(false)
+        check.configuration = .tinted()
+        check.setTitle("测试连接", for: .normal)
+        check.accessibilityIdentifier = "provider.test"
+        check.addAction(UIAction { [weak self] _ in self?.runCheck(catalog: false) }, for: .touchUpInside)
+        discoverModelsButton.setTitle("获取模型列表", for: .normal)
+        modelField.placeholder = "从列表选择，或手动输入模型 ID"
+        status.isHidden = true
+        status.accessibilityIdentifier = "provider.status"
+        bodyView.delegate = self
+        bodyView.smartQuotesType = .no
+        bodyView.smartDashesType = .no
+        bodyView.autocorrectionType = .no
+        bodyView.accessibilityIdentifier = "provider.body"
+        [urlField, keyField, modelField].forEach { field in
+            field.addAction(UIAction { [weak self, weak field] _ in
+                guard let self else { return }
+                if field === urlField {
+                    preset.setTitle("自定义服务  ▾", for: .normal)
+                    kind.isHidden = false
+                }
+                invalidateCheck(resetCatalog: field !== modelField)
+            }, for: .editingChanged)
+        }
+        kind.addAction(UIAction { [weak self] _ in self?.invalidateCheck(resetCatalog: true) }, for: .valueChanged)
         let stack = UIStackView(arrangedSubviews: [
-            Self.label("提供商类型"), kind,
-            Self.label("名称"), nameField,
-            Self.label("API 地址"), urlField,
-            Self.label("模型 ID"), modelField, discoverModelsButton,
-            Self.label("标签（逗号分隔）"), tagsField,
+            preset, kind, Self.label("名称"), nameField, Self.label("API 根地址"), urlField,
             Self.label("API Key（保存在钥匙串）"), keyField,
-            Self.label("自定义请求 Headers（JSON 对象）"), headersView,
-            Self.label("自定义请求 Body（JSON 对象，model 以模型 ID 设置为准）"), bodyView
+            Self.label("默认模型"), modelField, discoverModelsButton, check, status, disclosure, advanced
         ])
+        [preset, check, disclosure, discoverModelsButton].forEach { button in
+            button.snp.makeConstraints { $0.height.greaterThanOrEqualTo(44) }
+        }
         stack.axis = .vertical
         stack.spacing = 10
         let scrollView = UIScrollView()
@@ -529,15 +614,125 @@ private final class ProviderEditorViewController: UIViewController {
             field.autocapitalizationType = .none
             field.setLeftPadding(12)
         }
-        [headersView, bodyView].forEach { textView in
-            textView.font = .preferredFont(forTextStyle: .body)
-            textView.backgroundColor = Ink.surfaceBright
-            textView.layer.cornerRadius = 10
-            textView.snp.makeConstraints { $0.height.equalTo(120) }
+        keyField.clearButtonMode = .never
+        bodyView.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        bodyView.backgroundColor = Ink.surfaceBright
+        bodyView.layer.cornerRadius = 10
+        bodyView.snp.makeConstraints { $0.height.equalTo(120).priority(999) }
+        scrollView.keyboardDismissMode = .interactive
+    }
+
+    private func setExpanded(_ open: Bool) {
+        advanced.isHidden = !open
+        let configured = !headerRows.arrangedSubviews.isEmpty || !(tagsField.text ?? "").isEmpty || !["{}", ""].contains(bodyView.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        disclosure.setTitle(open ? "收起高级设置  ∧" : (configured ? "高级设置 · 已配置  ▾" : "高级设置（可选）  ▾"), for: .normal)
+    }
+
+    private func choose(_ item: ProviderPreset?) {
+        guard let item else { preset.setTitle("自定义服务  ▾", for: .normal); kind.isHidden = false; return }
+        let apply = { [weak self] in
+            guard let self else { return }
+            if root != item.root {
+                keyField.text = ""
+                modelField.text = ""
+                headerRows.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                bodyView.text = "{}"
+                invalidateCheck(resetCatalog: true)
+                setExpanded(false)
+            }
+            authorizedHost = item.root
+            nameField.text = item.name
+            urlField.text = item.root
+            kind.selectedSegmentIndex = ProviderProtocol.allCases.firstIndex(of: item.api) ?? 0
+            kind.isHidden = true
+            preset.setTitle(item.name + "  ▾", for: .normal)
+            invalidateCheck(resetCatalog: true)
         }
+        if root != item.root && (!key.isEmpty || !modelID.isEmpty || !headerRows.arrangedSubviews.isEmpty || !["{}", ""].contains(bodyView.text)) {
+            confirm("切换到\(item.name)？", "当前表单中的密钥、模型和请求参数会清空。保存后才会更新原配置。", apply)
+        } else { apply() }
+    }
+
+    private func confirm(_ title: String, _ message: String, _ action: @escaping () -> Void) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "继续", style: .default) { _ in action() })
+        present(alert, animated: true)
+    }
+
+    private func addHeader(_ name: String = "", _ value: String = "") {
+        let title = Self.field(placeholder: "字段名")
+        let content = Self.field(placeholder: "字段值")
+        title.text = name
+        content.text = value
+        for field in [title, content] {
+            field.borderStyle = .roundedRect
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.smartQuotesType = .no
+            field.smartDashesType = .no
+            field.addAction(UIAction { [weak self] _ in self?.invalidateCheck(resetCatalog: true) }, for: .editingChanged)
+        }
+        let remove = UIButton(type: .system)
+        remove.setImage(UIImage(systemName: "minus.circle"), for: .normal)
+        remove.accessibilityLabel = "移除请求头"
+        let row = UIStackView(arrangedSubviews: [title, content, remove])
+        row.spacing = 6
+        title.snp.makeConstraints { $0.width.equalTo(content) }
+        remove.snp.makeConstraints { $0.width.equalTo(44); $0.height.equalTo(44).priority(999) }
+        remove.addAction(UIAction { [weak self, weak row] _ in
+            row?.removeFromSuperview()
+            self?.invalidateCheck(resetCatalog: true)
+        }, for: .touchUpInside)
+        headerRows.addArrangedSubview(row)
+    }
+
+    private func parameters() throws -> ([String:String], JSONObject) {
+        let rows = headerRows.arrangedSubviews.compactMap { view -> (String,String)? in
+            guard let row = view as? UIStackView else { return nil }
+            let fields = row.arrangedSubviews.compactMap { $0 as? UITextField }
+            return (fields[0].text ?? "", fields[1].text ?? "")
+        }
+        let text = bodyView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let object = try? JSONSerialization.jsonObject(with: Data((text.isEmpty ? "{}" : text).utf8)) as? JSONObject else {
+            throw ProviderFormError("附加请求参数应为 JSON 对象。不需要时可清空。")
+        }
+        return (try ProviderCheck.headers(rows), object)
+    }
+
+    private func invalidateCheck(resetCatalog: Bool = false) {
+        pending?.cancel()
+        pending = nil
+        if resetCatalog { catalog = nil; favoriteDraft = nil }
+        status.isHidden = true
+        discoverModelsButton.isEnabled = true
+        check.isEnabled = true
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        invalidateCheck()
+    }
+
+    private func confirmAddress(_ action: @escaping () -> Void) {
+        guard let url = URL(string: root), let host = url.host, !host.isEmpty,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.user == nil, url.password == nil else {
+            showEditorError("请填写有效的 API 根地址，勿在地址中填写账号或密码。")
+            return
+        }
+        if authorizedHost != root && (!key.isEmpty || !headerRows.arrangedSubviews.isEmpty || url.scheme == "http") {
+            confirm("确认服务地址", "请求将发往 \(url.scheme ?? "")://\(host)。请确认该地址可信，HTTP 不会加密传输。") { [weak self] in
+                self?.authorizedHost = self?.root
+                action()
+            }
+        } else { action() }
     }
 
     @objc private func save() {
+        confirmAddress { [weak self] in self?.saveValidated() }
+    }
+
+    private func saveValidated() {
         let name = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let url = (urlField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let model = (modelField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -558,47 +753,76 @@ private final class ProviderEditorViewController: UIViewController {
             createdAt: provider?.createdAt ?? Date().timeIntervalSince1970,
             apiType: api.rawValue
         )
-        let headersJSON = headersView.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let bodyJSON = bodyView.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.isHeadersJSONObject(headersJSON), Self.isJSONObject(bodyJSON) else {
-            let alert = UIAlertController(title: "JSON 格式无效", message: "Headers 必须是字符串键值的 JSON 对象，Body 必须是合法的 JSON 对象。", preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "好", style: .default))
-            present(alert, animated: true)
-            return
-        }
-        let tags = (tagsField.text ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        onSave?(record, (keyField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), headersJSON, bodyJSON, Array(Set(tags)).sorted())
+        do {
+            let (headers, _) = try parameters()
+            let json = String(decoding: try JSONEncoder().encode(headers), as: UTF8.self)
+            let body = bodyView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tags = (tagsField.text ?? "").split(whereSeparator: { $0 == "," || $0 == "，" }).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            onSave?(record, key, json, body.isEmpty ? "{}" : body, Array(Set(tags)).sorted())
+        } catch { setExpanded(true); showEditorError(error.localizedDescription) }
     }
 
     @objc private func discoverModels() {
-        let type = api
-        guard let rawURL = urlField.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let endpoint = try? type.endpoint(rawURL) else { showEditorError("请先填写有效的提供商地址。"); return }
-        let apiKey = keyField.text ?? ""
-        let headers = headersView.text ?? "{}"
-        discoverModelsButton.isEnabled = false
-        Task {
-            defer { discoverModelsButton.isEnabled = true }
+        runCheck(catalog: true)
+    }
+
+    private func runCheck(catalog: Bool) {
+        view.endEditing(true)
+        guard catalog || !modelID.isEmpty else { showEditorError("请先选择或填写模型 ID。 "); return }
+        confirmAddress { [weak self] in
+            guard let self else { return }
             do {
-                var request = URLRequest(url: endpoint)
-                request.setValue("application/json", forHTTPHeaderField: "Accept")
-                let extra = try JSONSerialization.jsonObject(with: Data(headers.utf8)) as? [String:String]
-                extra?.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-                type.authenticate(&request, key: apiKey)
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw ProviderTransferError.modelFetchFailed }
-                let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                let models = type.models(object ?? [:])
-                guard !models.isEmpty else { throw ProviderTransferError.noModels }
-                await MainActor.run { self.presentModelChoices(models) }
-            } catch { await MainActor.run { self.showEditorError("获取模型失败：\(error.localizedDescription)") } }
+                let (headers, extra) = try parameters()
+                let request = try ProviderCheck.request(api: api, root: root, key: key, headers: headers, model: catalog ? nil : modelID, extra: extra)
+                if catalog { send(request, catalog: true) }
+                else {
+                    confirm("测试 \(modelID)？", "向 \(request.url?.host ?? "") 发送一条“只回复 OK”的请求，包含附加参数，不带聊天历史。服务商可能计费。") { [weak self] in
+                        self?.send(request, catalog: false)
+                    }
+                }
+            } catch { setExpanded(true); showEditorError(error.localizedDescription) }
         }
+    }
+
+    private func send(_ request: URLRequest, catalog: Bool) {
+        invalidateCheck()
+        discoverModelsButton.isEnabled = false
+        check.isEnabled = false
+        status.isHidden = false
+        status.text = catalog ? "正在获取模型…" : "正在等待模型回复…"
+        pending = Task { [weak self] in
+            let session = URLSession(configuration: .ephemeral, delegate: ProviderRedirectGuard(), delegateQueue: nil)
+            defer { session.invalidateAndCancel() }
+            do {
+                let (data, response) = try await session.data(for: request)
+                guard let self, !Task.isCancelled else { return }
+                let models = try ProviderCheck.validate(data, status: (response as? HTTPURLResponse)?.statusCode ?? 0, api: api, catalog: catalog)
+                invalidateCheck()
+                status.isHidden = false
+                status.text = catalog ? "获取到 \(models.count) 个模型" : "连接成功，已收到模型响应。"
+                if catalog { presentModelChoices(models) }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                invalidateCheck()
+                status.isHidden = false
+                status.text = error.localizedDescription + (catalog ? " 也可手动填写模型 ID。" : "")
+            }
+        }
+    }
+
+    func commitCatalog() {
+        let id = provider?.id ?? draftProviderID
+        let changed = provider != nil && (originalHost != root || provider?.api != api)
+        if let catalog { UserDefaults.standard.set(catalog, forKey: "models." + id) }
+        else if changed { UserDefaults.standard.removeObject(forKey: "models." + id) }
+        else if let provider { ChatPreferences.rememberModel(provider) }
+        if let favoriteDraft { UserDefaults.standard.set(favoriteDraft.sorted(), forKey: modelFavoritesKey) }
     }
 
     private func presentModelChoices(_ models: [String]) {
         let key = modelFavoritesKey
-        UserDefaults.standard.set(models, forKey: "models." + (provider?.id ?? draftProviderID))
-        let favorites = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+        catalog = models
+        let favorites = favoriteDraft ?? Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
         let alert = UIAlertController(title: "模型目录", message: "选择模型后可设为当前模型，或单独管理收藏。", preferredStyle: .actionSheet)
         for model in models {
             let favorite = favorites.contains(model)
@@ -607,9 +831,9 @@ private final class ProviderEditorViewController: UIViewController {
                 let choice = UIAlertController(title: model, message: favorite ? "已收藏此模型。" : nil, preferredStyle: .alert)
                 choice.addAction(UIAlertAction(title: "设为当前模型", style: .default) { _ in self.modelField.text = model })
                 choice.addAction(UIAlertAction(title: favorite ? "取消收藏" : "收藏模型", style: .default) { _ in
-                    var current = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+                    var current = favorites
                     if favorite { current.remove(model) } else { current.insert(model) }
-                    UserDefaults.standard.set(current.sorted(), forKey: key)
+                    self.favoriteDraft = current
                 })
                 choice.addAction(UIAlertAction(title: "取消", style: .cancel))
                 self.present(choice, animated: true)
@@ -643,16 +867,17 @@ private final class ProviderEditorViewController: UIViewController {
         return field
     }
 
-    private static func isJSONObject(_ string: String) -> Bool {
-        guard let data = string.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) else { return false }
-        return object is [String: Any]
-    }
+}
 
-    private static func isHeadersJSONObject(_ string: String) -> Bool {
-        guard let data = string.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        return object.values.allSatisfy { $0 is String }
+extension ProviderEditorViewController: UITextViewDelegate {
+    func textViewDidChange(_ textView: UITextView) { invalidateCheck() }
+}
+
+final class ProviderRedirectGuard: NSObject, URLSessionTaskDelegate {
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 

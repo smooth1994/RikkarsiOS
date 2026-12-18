@@ -48,8 +48,10 @@ final class FileOptionsPage: MaterialPage {
       ("camera", "拍照", { $0.takePhoto() }),
       ("photo", "照片", { $0.pickPhotos() }),
     ]
+    if chat.provider.api == .google || chat.provider.astraVideo {
+      options.append(("video", "视频", { $0.pickPhotos(video: true) }))
+    }
     if chat.provider.apiType == "google" {
-      options.append(("video", "视频", { $0.pickMedia(.movie) }))
       options.append(("waveform", "音频", { $0.pickMedia(.audio) }))
     }
     options.append(("doc", "上传文件", { $0.chooseImages() }))

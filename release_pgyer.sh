@@ -1,0 +1,136 @@
+#!/bin/bash
+# RikkarsiOS 企业分发，兼容 macOS 自带 Bash 3.2。
+set +x
+set -euo pipefail
+umask 077
+fail() { printf '停止执行：%s\n' "$*" >&2; exit 1; }
+usage() { printf '%s\n' './release_pgyer.sh --check     仅预检' './release_pgyer.sh --archive   预检并导出企业 IPA' './release_pgyer.sh --publish   预检、导出并上传蒲公英（邀请安装）'; }
+mode=${1:-}
+[[ $# == 1 ]] || { usage; exit 2; }
+case "$mode" in
+    --check|--archive|--publish) ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage; exit 2 ;;
+esac
+key=${PGYER_API_KEY:-}
+unset PGYER_API_KEY
+cd "$(dirname "$0")"
+app=RikkarsiOS
+build=(xcodebuild -workspace "$app.xcworkspace" -scheme "$app" -configuration Release -destination generic/platform=iOS)
+if [[ -n ${ENTERPRISE_TEAM_ID:-} ]]; then build+=("DEVELOPMENT_TEAM=$ENTERPRISE_TEAM_ID"); fi
+work=$(mktemp -d "${TMPDIR:-/tmp}/rikkars.XXXXXXXX")
+cleanup() {
+    rm -f "$work"/{settings,notes,info,profile,token,result,signature,session,object}
+    rmdir "$work" || printf '临时目录未能移除，请检查 %s\n' "$work" >&2
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+value() { plutil -extract "$2" raw -o - "$1"; }
+setting() { awk -v k="$1" '$1==k && $2=="=" {print $3; exit}' "$work/settings"; }
+
+# 第一条二级标题为最新版本，遇到下一条即结束。
+preflight() {
+    local title pattern recorded day today changes bad=0
+    branch=$(git symbolic-ref --short HEAD) || fail '请先切换到本地分支'
+    revision=$(git rev-parse HEAD)
+    [[ -f VersionUpdate.md ]] || fail '缺少 VersionUpdate.md'
+    title=$(awk '/^##([[:space:]]|$)/ {sub(/\r$/, ""); print; exit}' VersionUpdate.md)
+    pattern='^##[[:space:]]+([0-9]+(\.[0-9]+){0,2})[[:space:]]+([0-9]{4}-[0-9]{2}-[0-9]{2})[[:space:]]*$'
+    [[ $title =~ $pattern ]] || fail '首个二级标题应形如 ## 1.0.0  2026-12-18'
+    recorded=${BASH_REMATCH[1]}; day=${BASH_REMATCH[3]}
+    awk '/^##([[:space:]]|$)/ {if (++n==2) exit; next} n==1 {sub(/\r$/, ""); print}' VersionUpdate.md > "$work/notes"
+    "${build[@]}" -showBuildSettings | awk '/^Build settings for action / {active=($NF=="RikkarsiOS:"); next} active' > "$work/settings"
+    version=$(setting MARKETING_VERSION); team=$(setting DEVELOPMENT_TEAM); bundle=$(setting PRODUCT_BUNDLE_IDENTIFIER)
+    [[ -n $version ]] || fail '无法读取主应用 Release 版本'
+    today=$(TZ=Asia/Shanghai date +%F)
+    changes=$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
+    if [[ $recorded == "$version" ]]; then echo "[通过] 版本 $version"; else echo "[失败] 记录 $recorded / Release $version"; bad=1; fi
+    if [[ $day == "$today" ]]; then echo "[通过] 北京日期 $today"; else echo "[失败] 记录 $day / 北京日期 $today"; bad=1; fi
+    if [[ -n $changes ]]; then echo "[失败] $branch 有未提交改动，请检查 git status --short"; bad=1; else echo "[通过] $branch @ ${revision:0:10}"; fi
+    [[ $bad == 0 ]] || fail '发布预检未通过'
+    git ls-files --error-unmatch VersionUpdate.md >/dev/null || fail '版本记录未纳入 Git'
+    state="$branch|$revision|$version|$today|$team|$bundle"
+}
+
+archive_ipa() {
+    local base out options archive files
+    [[ -n $team && -n $bundle ]] || fail '请检查企业团队和 Bundle ID，可指定 ENTERPRISE_TEAM_ID'
+    base="$HOME/RikkarsiOS-Releases"
+    mkdir -p "$base"
+    out=$(mktemp -d "$base/$today-$version-${revision:0:8}-XXXXXXXX")
+    options="$out/ExportOptions.plist"; archive="$out/$app.xcarchive"
+    echo "输出目录 $out"
+    plutil -create xml1 "$options"
+    plutil -insert method -string enterprise "$options"
+    plutil -insert signingStyle -string automatic "$options"
+    plutil -insert teamID -string "$team" "$options"
+    plutil -insert destination -string export "$options"
+    plutil -insert manageAppVersionAndBuildNumber -bool NO "$options"
+    "${build[@]}" -allowProvisioningUpdates -archivePath "$archive" archive
+    xcodebuild -exportArchive -allowProvisioningUpdates -archivePath "$archive" -exportPath "$out/Export" -exportOptionsPlist "$options"
+    files=("$out/Export/"*.ipa)
+    [[ ${#files[@]} == 1 && -f ${files[0]} ]] || fail '未找到唯一 IPA'
+    ipa=${files[0]}
+    unzip -p "$ipa" 'Payload/*.app/Info.plist' > "$work/info"
+    [[ $(value "$work/info" CFBundleShortVersionString) == "$version" && $(value "$work/info" CFBundleIdentifier) == "$bundle" ]] || fail 'IPA 版本或 Bundle ID 不符'
+    unzip -p "$ipa" 'Payload/*.app/embedded.mobileprovision' | security cms -D > "$work/profile"
+    [[ $(value "$work/profile" ProvisionsAllDevices) == true && $(value "$work/profile" TeamIdentifier.0) == "$team" ]] || fail '非指定团队的企业分发包'
+    echo "企业 IPA $ipa"
+}
+
+# API Key 通过标准输入传给 curl，不写入脚本或命令行参数。
+publish_ipa() {
+    local api token result code endpoint object status deadline shortcut
+    api=https://www.pgyer.com/apiv2/app
+    token="$work/token"; result="$work/result"
+    local http=(curl -q --silent --show-error --fail --proto '=https' --connect-timeout 15)
+    printf '%s' "$key" | "${http[@]}" --max-time 30 --data-urlencode '_api_key@-' -d 'buildType=ios&buildInstallType=3' \
+        --data-urlencode "buildUpdateDescription@$work/notes" -o "$token" "$api/getCOSToken"
+    code=$(value "$token" code)
+    [[ $code == 0 ]] || fail "蒲公英预上传错误码 $code"
+    endpoint=$(value "$token" data.endpoint); object=$(value "$token" data.key)
+    [[ $endpoint == https://* && -n $object ]] || fail '上传地址或文件标识无效'
+    value "$token" data.params.signature | tr -d '\r\n' > "$work/signature"
+    value "$token" data.params.x-cos-security-token | tr -d '\r\n' > "$work/session"
+    printf '%s' "$object" > "$work/object"
+    status=$("${http[@]}" --max-time 900 -o /dev/null -w '%{http_code}' \
+        -F "key=<$work/object" -F "signature=<$work/signature" -F "x-cos-security-token=<$work/session" \
+        -F "file=@\"$ipa\";type=application/octet-stream" "$endpoint")
+    [[ $status == 204 ]] || fail "上传未确认，HTTP $status"
+    echo '文件已发送，等待蒲公英确认发布。'
+    deadline=$((SECONDS + 300))
+    while (( SECONDS < deadline )); do
+        printf '%s' "$key" | "${http[@]}" --max-time 25 -G --data-urlencode '_api_key@-' \
+            --data-urlencode "buildKey@$work/object" -o "$result" "$api/buildInfo"
+        code=$(value "$result" code)
+        case "$code" in
+            1246|1247) sleep 4 ;;
+            0)
+                if ! value "$result" data.buildKey >/dev/null 2>&1; then
+                    [[ $(value "$result" data.buildStatus) == published ]] || fail '无法确认发布结果'
+                fi
+                echo '蒲公英已确认发布。'
+                shortcut=$(value "$result" data.buildShortcutUrl 2>/dev/null || true)
+                if [[ $shortcut =~ ^[A-Za-z0-9_-]+$ ]]; then echo "https://www.pgyer.com/$shortcut"; fi
+                return 0 ;;
+            *) fail "蒲公英发布错误码 $code，请核对后台" ;;
+        esac
+    done
+    fail '发布状态查询超时，请先核对后台再重试'
+}
+
+preflight
+[[ $mode != --check ]] || exit 0
+initial=$state
+if [[ $mode == --publish && -z $key ]]; then
+    [[ -t 0 ]] || fail '请配置 PGYER_API_KEY'
+    IFS= read -r -s -p '蒲公英 API Key（隐藏输入）: ' key
+    echo
+    [[ -n $key ]] || fail '未输入 API Key'
+fi
+archive_ipa
+if [[ $mode == --publish ]]; then
+    preflight
+    [[ $initial == "$state" ]] || fail '打包期间分支、提交或配置发生变化'
+    publish_ipa
+fi

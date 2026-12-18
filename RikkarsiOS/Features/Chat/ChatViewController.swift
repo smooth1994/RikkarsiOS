@@ -284,7 +284,12 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 do {
                     let ext = url.pathExtension.lowercased()
-                    if self.provider.api == .google, let type = UTType(filenameExtension:ext),
+                    if self.provider.astraVideo, UTType(filenameExtension: ext)?.conforms(to: .movie) == true {
+                        guard pendingMedia.isEmpty, let movie = InlineMedia.shortMovie(url) else {
+                            throw AttachmentError.unsupported("每条消息可添加一个不超过 14 MB 的 MP4、MOV 或 M4V 视频。")
+                        }
+                        pendingMedia.append(movie)
+                    } else if self.provider.api == .google, let type = UTType(filenameExtension:ext),
                        type.conforms(to:.movie) || type.conforms(to:.audio), let mime = type.preferredMIMEType {
                         let bytes = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
                         guard (1...14_000_000).contains(bytes) else { throw AttachmentError.unsupported("内嵌音视频不能超过 14 MB。") }
@@ -638,7 +643,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         if audioEngine.isRunning { stopVoiceInput() }
         let item = queued ?? pendingTurn
         guard !item.empty, !isProcessingAttachments else { return }
-        guard item.media.isEmpty || provider.api == .google else { notice("请切换回 Google 模型或移除音视频附件"); return }
+        guard item.media.isEmpty || provider.api == .google || (provider.astraVideo && item.media.count == 1 && item.media[0].mime.hasPrefix("video/")) else { notice("请切换到支持该附件的模型或移除附件"); return }
         let text = item.content
         let images = item.images
         var updatedConversation = conversation
@@ -750,6 +755,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                         selectedModel: self.provider.model,
                         reasoning: ModelCapabilities.load(self.provider).reasoning ? UserDefaults.standard.string(forKey: "reasoning." + self.provider.id) : nil,
                         search: self.useWebSearch,
+                        allowVideoUpload: true,
                         onReasoning: { [weak self] delta in
                             self?.liveReasoning += delta
                             self?.appendToTranscript("")

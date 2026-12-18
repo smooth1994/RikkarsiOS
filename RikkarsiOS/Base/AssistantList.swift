@@ -232,6 +232,36 @@ final class AssistantEditorViewController: UIViewController {
   private var chosenModel: String?
   private let name = UITextField()
   private let prompt = UITextView()
+  private func samplingControl(_ field: UITextField, maximum: Float) -> UIView {
+    let slider = UISlider()
+    slider.maximumValue = maximum
+    slider.accessibilityLabel = maximum == 2 ? "创造性" : "核采样"
+    let reset = UIButton(type: .system)
+    reset.setTitle("恢复默认", for: .normal)
+    field.placeholder = "默认"
+    field.textAlignment = .center
+    field.snp.makeConstraints { $0.width.equalTo(76) }
+    let refresh = { [weak field, weak slider, weak reset] in
+      let value = Float((field?.text ?? "").replacingOccurrences(of: ",", with: "."))
+      slider?.value = value ?? maximum / 2
+      slider?.accessibilityValue = field?.text?.isEmpty == false ? field?.text : "默认"
+      slider?.alpha = value == nil ? 0.55 : 1
+      reset?.isEnabled = field?.text?.isEmpty == false
+    }
+    slider.addAction(UIAction { [weak field, weak slider] _ in
+      guard let slider else { return }
+      field?.text = String(format: "%.2f", slider.value)
+      refresh()
+    }, for: .valueChanged)
+    field.addAction(UIAction { _ in refresh() }, for: .editingChanged)
+    reset.addAction(UIAction { [weak field] _ in field?.text = ""; refresh() }, for: .touchUpInside)
+    refresh()
+    let row = UIStackView(arrangedSubviews: [slider, field, reset])
+    row.alignment = .center
+    row.spacing = 10
+    return row
+  }
+
   private let temperature = UITextField()
   private let topP = UITextField()
   private let contextLimit = UITextField()
@@ -321,7 +351,9 @@ final class AssistantEditorViewController: UIViewController {
     let stack = UIStackView(arrangedSubviews: [
       label("名称"), name, label("标签"), tags, label("提供商和模型"), providerButton, searchRow,
       label("系统提示词"), prompt,
-      label("采样参数"), temperature, topP, switchRow, label("最大 Token 数"), maxTokens, label("上下文消息上限"),
+      label("创造性 · Temperature（0–2）"), samplingControl(temperature, maximum: 2),
+      label("核采样 · Top P（0–1）"), samplingControl(topP, maximum: 1),
+      switchRow, label("最大输出长度（Token）"), maxTokens, label("上下文消息上限"),
       contextLimit, autoRow, parameters,
     ])
     stack.axis = .vertical
@@ -367,8 +399,12 @@ final class AssistantEditorViewController: UIViewController {
   }
   @objc private func save() {
     let cleanName = (name.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let temp = Double((temperature.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
-    let p = Double((topP.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+    func sample(_ field: UITextField) -> Double? {
+      let text = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      return text.isEmpty ? nil : (Double(text.replacingOccurrences(of: ",", with: ".")) ?? .nan)
+    }
+    let temp = sample(temperature)
+    let p = sample(topP)
     let limit = Int(contextLimit.text ?? "0") ?? -1
     guard !cleanName.isEmpty, limit >= 0, temp == nil || (0...2).contains(temp!),
       p == nil || (0...1).contains(p!)
