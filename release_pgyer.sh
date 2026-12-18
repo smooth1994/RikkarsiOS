@@ -60,7 +60,7 @@ preflight() {
 build_error() {
     local log=$1
     awk -v team="$team" -v bundle="$bundle" '
-        /No Accounts/ && !account++ {print "[No Accounts] 请在 Xcode 重新登录可访问团队 " team " 的账号"}
+        /No Accounts/ && !account++ {print "[No Accounts] 当前 xcodebuild 未加载团队 " team " 的可用账号，无法确认远程签名权限。若 Organizer 能导出，请在登录用户的终端中对照执行。"}
         /No profiles for/ && !profile++ {print "[No profiles] 请核对 " bundle " 的 In-House 描述文件"}
         /No signing certificate/ && !cert++ {print "[签名失败] 请核对分发证书及其私钥"}
     ' "$log" >&2
@@ -79,7 +79,10 @@ archive_ipa() {
     plutil -create xml1 "$options"
     plutil -insert method -string enterprise "$options"
     plutil -insert teamID -string "$team" "$options"
-    plutil -insert compileBitcode -bool NO "$options"
+    # 与 Organizer 成功导出的企业包保持一致，允许 Xcode 使用远程签名。
+    plutil -insert destination -string export "$options"
+    plutil -insert stripSwiftSymbols -bool YES "$options"
+    plutil -insert thinning -string '<none>' "$options"
     local export_args=(-exportArchive -archivePath "$archive" -exportPath "$out/Export" -exportOptionsPlist "$options")
     step '企业签名配置'
     echo "Team $team / Bundle ID $bundle"
@@ -90,6 +93,7 @@ archive_ipa() {
         /usr/libexec/PlistBuddy -c 'Add :provisioningProfiles dict' -c "Add :provisioningProfiles:$bundle string $ENTERPRISE_PROFILE_UUID" "$options"
         echo '按指定的本机企业描述文件导出'
     else
+        plutil -insert signingStyle -string automatic "$options"
         export_args+=(-allowProvisioningUpdates)
         echo '由 Xcode 自动选择企业描述文件'
     fi
