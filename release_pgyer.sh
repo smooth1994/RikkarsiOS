@@ -57,6 +57,16 @@ preflight() {
     state="$branch|$revision|$version|$today|$team|$bundle"
 }
 
+build_error() {
+    local log=$1
+    awk -v team="$team" -v bundle="$bundle" '
+        /No Accounts/ && !account++ {print "[No Accounts] 请在 Xcode 重新登录可访问团队 " team " 的账号"}
+        /No profiles for/ && !profile++ {print "[No profiles] 请核对 " bundle " 的 In-House 描述文件"}
+        /No signing certificate/ && !cert++ {print "[签名失败] 请核对分发证书及其私钥"}
+    ' "$log" >&2
+    fail "Xcode 执行失败，日志 $log"
+}
+
 archive_ipa() {
     local base out options archive files
     local today=$1
@@ -68,15 +78,31 @@ archive_ipa() {
     echo "输出目录 $out"
     plutil -create xml1 "$options"
     plutil -insert method -string enterprise "$options"
-    plutil -insert signingStyle -string automatic "$options"
     plutil -insert teamID -string "$team" "$options"
-    plutil -insert destination -string export "$options"
-    plutil -insert manageAppVersionAndBuildNumber -bool NO "$options"
+    plutil -insert compileBitcode -bool NO "$options"
+    local export_args=(-exportArchive -archivePath "$archive" -exportPath "$out/Export" -exportOptionsPlist "$options")
+    step '企业签名配置'
+    echo "Team $team / Bundle ID $bundle"
+    if [[ -n ${ENTERPRISE_PROFILE_UUID:-} ]]; then
+        [[ $ENTERPRISE_PROFILE_UUID =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || fail 'ENTERPRISE_PROFILE_UUID 格式无效'
+        [[ $bundle =~ ^[A-Za-z0-9.-]+$ ]] || fail 'Bundle ID 格式无效'
+        plutil -insert signingStyle -string manual "$options"
+        /usr/libexec/PlistBuddy -c 'Add :provisioningProfiles dict' -c "Add :provisioningProfiles:$bundle string $ENTERPRISE_PROFILE_UUID" "$options"
+        echo '按指定的本机企业描述文件导出'
+    else
+        export_args+=(-allowProvisioningUpdates)
+        echo '由 Xcode 自动选择企业描述文件'
+    fi
+    if ! security find-identity -v -p codesigning | awk '/Distribution:/ {found=1} END {exit !found}'; then
+        echo '[提示] 当前未检测到本地有效分发签名身份，继续由 Xcode 检查签名。'
+    fi
     step 'Xcode Archive'
-    "${build[@]}" -allowProvisioningUpdates -archivePath "$archive" archive || fail '归档失败，请查看上方 Xcode 编译或签名错误'
+    "${build[@]}" -allowProvisioningUpdates -archivePath "$archive" archive > "$out/archive.log" 2>&1 || build_error "$out/archive.log"
+    echo '归档成功'
     step '导出企业 IPA'
-    xcodebuild -exportArchive -allowProvisioningUpdates -archivePath "$archive" -exportPath "$out/Export" -exportOptionsPlist "$options" || fail '导出失败，请核对企业团队、证书和描述文件，详见上方 Xcode 错误'
+    xcodebuild "${export_args[@]}" > "$out/export.log" 2>&1 || build_error "$out/export.log"
     step '校验 IPA 版本和企业签名'
+    work=$(mktemp -d "$out/private.XXXXXXXX")
     files=("$out/Export/"*.ipa)
     [[ ${#files[@]} == 1 && -f ${files[0]} ]] || fail '未找到唯一 IPA'
     ipa=${files[0]}
@@ -119,6 +145,7 @@ publish_ipa() {
                 if ! value "$result" data.buildKey >/dev/null 2>&1; then
                     [[ $(value "$result" data.buildStatus) == published ]] || fail '无法确认发布结果'
                 fi
+                [[ $(value "$result" data.buildVersion) == "$version" && $(value "$result" data.buildIdentifier) == "$bundle" ]] || fail '发布返回版本或 Bundle ID 不符或缺失，请先核对后台，避免重复上传'
                 echo '蒲公英已确认发布。'
                 shortcut=$(value "$result" data.buildShortcutUrl 2>/dev/null || true)
                 if [[ $shortcut =~ ^[A-Za-z0-9_-]+$ ]]; then echo "https://www.pgyer.com/$shortcut"; fi
@@ -138,10 +165,9 @@ if [[ $mode == --publish && -z $key ]]; then
     key=$(/usr/bin/security find-generic-password -s RikkarsiOS.PGYER_API_KEY -a "$(id -un)" -w 2>/dev/null) || fail '无法读取蒲公英密钥，请检查本机钥匙串或 PGYER_API_KEY'
     [[ -n $key ]] || fail '蒲公英钥匙串条目为空'
 fi
-work=$(mktemp -d "${TMPDIR:-/tmp}/rikkars.XXXXXXXX")
-awk '/^##([[:space:]]|$)/ {if (++n==2) exit; next} n==1 {sub(/\r$/, ""); print}' VersionUpdate.md > "$work/notes"
 archive_ipa "$release_date"
 if [[ $mode == --publish ]]; then
+    git show "$revision:VersionUpdate.md" | awk '/^##([[:space:]]|$)/ {n++; next} n==1 {sub(/\r$/, ""); print}' > "$work/notes"
     step '上传前复检'
     preflight
     [[ $initial == "$state" ]] || fail '打包期间分支、提交或配置发生变化'
