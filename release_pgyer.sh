@@ -133,10 +133,8 @@ preflight
 initial=$state
 step '准备打包和发布配置'
 if [[ $mode == --publish && -z $key ]]; then
-    [[ -t 0 ]] || fail '请配置 PGYER_API_KEY'
-    IFS= read -r -s -p '蒲公英 API Key（隐藏输入）: ' key
-    echo
-    [[ -n $key ]] || fail '未输入 API Key'
+    key=$(/usr/bin/security find-generic-password -s RikkarsiOS.PGYER_API_KEY -a "$(id -un)" -w 2>/dev/null) || fail '无法读取蒲公英密钥，请检查本机钥匙串或 PGYER_API_KEY'
+    [[ -n $key ]] || fail '蒲公英钥匙串条目为空'
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/rikkars.XXXXXXXX")
 awk '/^##([[:space:]]|$)/ {if (++n==2) exit; next} n==1 {sub(/\r$/, ""); print}' VersionUpdate.md > "$work/notes"
