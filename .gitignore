@@ -29,6 +29,8 @@ xcuserdata/
 
 ## App packaging
 *.ipa
+# Local Pgyer credentials
+/upload_pgyer.md
 *.dSYM.zip
 *.dSYM
 

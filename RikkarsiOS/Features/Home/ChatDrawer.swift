@@ -360,11 +360,14 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
           self.reload()
         } catch { self.chat?.notice("归档失败", error.localizedDescription) }
       }
-      let delete = UIAction(title: "删除", image: UI.icon("trash"), attributes: .destructive) { _ in
-        guard self.chat?.busy == false else { return }
-        self.chat?.confirm("删除“\(item.title)”？", button: "删除") {
+      let delete = UIAction(title: "移入回收站", image: UI.icon("trash"), attributes: .destructive) { _ in
+        if self.chat?.conversation.id == item.id, self.chat?.busy == true {
+          self.chat?.notice("请先停止当前任务")
+          return
+        }
+        self.chat?.confirm("将“\(item.title)”移入回收站？", detail: "可在聊天历史中恢复。", button: "移入回收站") {
           do {
-            try self.db.deleteConversation(id: item.id)
+            try self.db.changeConversations([item.id], .trash)
             if self.chat?.conversation.id == item.id {
               self.close {
                 $0.navigationController?.setViewControllers(

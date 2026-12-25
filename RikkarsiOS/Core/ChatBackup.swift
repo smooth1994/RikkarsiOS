@@ -87,7 +87,7 @@ final class BackupPage: MaterialPage, UIDocumentPickerDelegate {
       })
     add(
       UI.label(
-        "本地导出采用 iOS JSON 格式。Android ZIP 需包含数据库才能迁移会话。Android 媒体和工具记录仅保留文字标记。API 密钥、自定义请求头和请求体、授权目录、MCP、独立生成图库、会话背景、头像与偏好设置不在迁移范围内。",
+        "本地导出采用 iOS JSON 格式。回收站内的会话不参与导出，恢复备份时也不会覆盖它们。Android ZIP 需包含数据库才能迁移会话。Android 媒体和工具记录仅保留文字标记。API 密钥、自定义请求头和请求体、授权目录、MCP、独立生成图库、会话背景、头像与偏好设置不在迁移范围内。",
         13,
         color: Ink.onSurfaceVariant, lines: 0))
   }

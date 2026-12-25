@@ -189,7 +189,7 @@ final class AssistantListViewController: UIViewController, UITableViewDataSource
     confirm("删除助手？", detail: item.name, button: "删除") { [weak self] in
       do {
         guard try !AppDatabase.shared.assistantIsInUse(id: item.id) else {
-          self?.showError("已有会话关联此助手，请先删除相关会话。")
+          self?.showError("仍有会话关联此助手。请先在聊天历史和回收站中检查相关会话。")
           return
         }
         try AppDatabase.shared.deleteAssistant(id: item.id)

@@ -127,7 +127,7 @@ extension ProviderSettingsViewController: DataScannerViewControllerDelegate {
   }
 }
 
-private final class CameraQRScanner: UIViewController, @preconcurrency AVCaptureMetadataOutputObjectsDelegate {
+private final class CameraQRScanner: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
   private let session = AVCaptureSession()
   private let queue = DispatchQueue(label: "Rikkars.QR.session")
   private lazy var preview = AVCaptureVideoPreviewLayer(session: session)

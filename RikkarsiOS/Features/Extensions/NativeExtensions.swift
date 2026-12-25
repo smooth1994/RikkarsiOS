@@ -482,7 +482,7 @@ actor MCPClient {
         let reply = try await send(method: "initialize", params: [
             "protocolVersion": "2025-03-26",
             "capabilities": [String: Any](),
-            "clientInfo": ["name": "RikkarsiOS", "version": "1.0"]
+            "clientInfo": ["name": "RikkarsiOS", "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.0"]
         ], includeID: true, initializing: true)
         guard let result = reply.result as? [String: Any], result["protocolVersion"] is String else {
             throw MCPError.invalidResponse("initialize 响应缺少 protocolVersion")

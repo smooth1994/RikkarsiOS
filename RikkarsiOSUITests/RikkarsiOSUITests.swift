@@ -32,6 +32,15 @@ final class RikkarsiOSUITests: XCTestCase {
     }
 
     @MainActor
+    private func openSettingsFromDrawer(_ app: XCUIApplication) {
+        let settings = app.buttons["drawer.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        // The drawer closes before the navigation controller pushes Settings.
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     private func capture(_ app: XCUIApplication, _ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
@@ -48,7 +57,7 @@ final class RikkarsiOSUITests: XCTestCase {
         app.buttons["chat.drawer"].tap()
         XCTAssertTrue(app.buttons["drawer.settings"].waitForExistence(timeout:3))
         capture(app,"Chat drawer")
-        app.buttons["drawer.settings"].tap()
+        openSettingsFromDrawer(app)
         XCTAssertTrue(app.buttons["settings.providers"].waitForExistence(timeout:4))
         capture(app,"Settings")
         app.buttons["settings.assistants"].tap()
@@ -134,8 +143,11 @@ final class RikkarsiOSUITests: XCTestCase {
         app.launchArguments = ["--ui-testing-chat"]
         app.launch()
         app.buttons["chat.drawer"].tap()
-        app.buttons["drawer.settings"].tap()
-        app.buttons["settings.providers"].tap()
+        openSettingsFromDrawer(app)
+        let providers = app.buttons["settings.providers"]
+        XCTAssertTrue(providers.waitForExistence(timeout: 5))
+        providers.tap()
+        XCTAssertTrue(app.navigationBars["提供商"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["UI Test Provider"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["ui-test-model\nhttps://example.invalid/v1"].exists)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
@@ -182,7 +194,7 @@ final class RikkarsiOSUITests: XCTestCase {
     func testBackupCanBeFoundFromSettings() {
         let app = launch()
         app.buttons["chat.drawer"].tap()
-        app.buttons["drawer.settings"].tap()
+        openSettingsFromDrawer(app)
         let search = app.descendants(matching:.any)["settings.search"].firstMatch
         XCTAssertTrue(search.waitForExistence(timeout:4))
         search.tap()
@@ -201,8 +213,14 @@ final class RikkarsiOSUITests: XCTestCase {
         app.buttons["chat.model"].tap()
         XCTAssertTrue(app.buttons["models.settings"].waitForExistence(timeout:4))
         app.buttons["models.settings"].tap()
-        app.buttons["providers.add"].tap()
+        // The model sheet dismisses before the provider list is pushed.
+        XCTAssertTrue(app.navigationBars["提供商"].waitForExistence(timeout: 5))
+        let add = app.navigationBars.buttons["providers.add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
         XCTAssertTrue(app.textFields["provider.name"].waitForExistence(timeout:5))
+        app.buttons["provider.preset"].tap()
+        app.buttons["自定义服务"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Claude"].exists)
         app.buttons["Google"].tap()
         capture(app,"Provider editor")
@@ -224,7 +242,7 @@ final class RikkarsiOSUITests: XCTestCase {
     func testModelSettings() {
         let app = launch()
         app.buttons["chat.drawer"].tap()
-        app.buttons["drawer.settings"].tap()
+        openSettingsFromDrawer(app)
         app.buttons["settings.model"].tap()
         XCTAssertTrue(app.buttons["modelSetting.quick"].waitForExistence(timeout:4))
         XCTAssertTrue(app.buttons["modelSetting.ocr"].exists)
@@ -301,5 +319,106 @@ final class RikkarsiOSUITests: XCTestCase {
             app.launchArguments = ["--ui-testing-chat"]
             app.launch()
         }
+    }
+}
+
+extension RikkarsiOSUITests {
+    @MainActor private func library() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--sample-thread", "--library"]
+        app.launch()
+        app.buttons["chat.drawer"].tap()
+        app.buttons["drawer.history"].tap()
+        XCTAssertTrue(app.cells["history.thread.sample-thread"].waitForExistence(timeout: 6))
+        return app
+    }
+
+    @MainActor func testBatchArchiveTrashRestoreAndPurge() {
+        let app = library()
+        let scope = app.segmentedControls["history.scope"]
+        let select = app.navigationBars.buttons["history.select"]
+        let first = app.cells["history.thread.sample-thread"]
+        select.tap()
+        app.navigationBars.buttons["全选"].tap()
+        capture(app, "Selected conversations")
+        app.buttons["history.action.归档"].tap()
+        XCTAssertTrue(app.staticTexts["暂无会话"].waitForExistence(timeout: 4))
+        scope.buttons["已归档"].tap()
+        XCTAssertEqual(app.cells.count, 2)
+        select.tap()
+        first.tap()
+        app.buttons["history.action.回收站"].tap()
+        app.alerts.buttons["移入回收站"].tap()
+        XCTAssertTrue(app.cells["history.thread.sample-second"].waitForExistence(timeout: 4))
+        XCTAssertFalse(first.exists)
+        scope.buttons["回收站"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        capture(app, "Trash")
+        app.navigationBars.buttons["清空"].tap()
+        app.alerts.buttons["取消"].tap()
+        first.buttons["恢复"].tap()
+        XCTAssertTrue(app.staticTexts["回收站为空"].waitForExistence(timeout: 4))
+        scope.buttons["已归档"].tap()
+        XCTAssertTrue(first.exists)
+        select.tap()
+        app.navigationBars.buttons["全选"].tap()
+        app.buttons["history.action.回收站"].tap()
+        app.alerts.buttons["移入回收站"].tap()
+        scope.buttons["回收站"].tap()
+        XCTAssertEqual(app.cells.count, 2)
+        app.navigationBars.buttons["清空"].tap()
+        app.alerts.buttons["永久删除"].tap()
+        XCTAssertTrue(app.staticTexts["回收站为空"].waitForExistence(timeout: 4))
+    }
+
+    @MainActor func testCombinedSearchFilters() {
+        let app = library()
+        app.buttons["搜索消息"].tap()
+        let field = app.descendants(matching: .any)["search.query"].firstMatch
+        field.tap()
+        field.typeText("东京")
+        XCTAssertTrue(app.staticTexts["3 条"].waitForExistence(timeout: 6))
+        app.segmentedControls.buttons["当前会话"].tap()
+        XCTAssertTrue(app.staticTexts["2 条"].waitForExistence(timeout: 4))
+        app.buttons["search.role"].tap()
+        app.buttons["我的消息"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["1 条"].waitForExistence(timeout: 4))
+        app.buttons["search.favorite"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '没有匹配'")).firstMatch.waitForExistence(timeout: 4))
+        app.segmentedControls.buttons["所有助手"].tap()
+        app.buttons["search.role"].tap()
+        app.buttons["助手回复"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["1 条"].waitForExistence(timeout: 4))
+        capture(app, "Favorite search")
+        app.tables.cells.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["京都旅行"].waitForExistence(timeout: 5))
+    }
+}
+
+extension RikkarsiOSUITests {
+    @MainActor func testFolderSelectionOnlyAffectsVisibleConversations() {
+        let app = library()
+        let first = app.cells["history.thread.sample-thread"]
+        let other = app.cells["history.thread.sample-second"]
+        let select = app.navigationBars.buttons["history.select"]
+        select.tap()
+        first.tap()
+        app.buttons["history.action.移动"].tap()
+        app.buttons["新建文件夹…"].tap()
+        let alert = app.alerts["新建文件夹"]
+        alert.textFields.firstMatch.typeText("Trip")
+        alert.buttons["保存"].tap()
+        app.navigationBars.buttons["文件夹"].tap()
+        app.buttons["Trip"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        XCTAssertFalse(other.exists)
+        select.tap()
+        app.navigationBars.buttons["全选"].tap()
+        app.buttons["history.action.归档"].tap()
+        XCTAssertTrue(app.staticTexts["暂无会话"].waitForExistence(timeout: 4))
+        app.navigationBars.buttons["文件夹"].tap()
+        app.buttons["全部会话"].tap()
+        XCTAssertTrue(other.waitForExistence(timeout: 4))
+        XCTAssertFalse(first.exists)
     }
 }

@@ -980,3 +980,121 @@ private final class ChatStubURLProtocol: URLProtocol {
 
     override func stopLoading() {}
 }
+
+extension RikkarsiOSTests {
+    @MainActor func testTrashIsExcludedFromSearchAndBackupsButRestoresOriginalData() async throws {
+        let db = AppDatabase.shared
+        let id = UUID().uuidString
+        let thread = ConversationRecord(id: id, title: "测试会话", providerID: id, createdAt: 1, selectedModel: "original")
+        let message = MessageRecord(id: UUID().uuidString, conversationID: id, role: "assistant", content: "原文", createdAt: 2)
+        defer { try? db.deleteConversation(id: id) }
+        try db.save(thread, assistantID: id)
+        try db.storeMessage(message, info: MessageInfo(favorite: true, alternatives: ["原文", "另一版"]))
+        try db.save(ConversationSummaryRecord(conversationID: id, summary: "摘要", coveredThrough: 2, updatedAt: 3))
+        try db.setFolder("测试", conversationID: id)
+        try db.setArchived(true, conversationID: id)
+        ChatPreferences.toggle("chat.pinned", id)
+        UserDefaults.standard.set("草稿", forKey: "draft." + id)
+        let exported = try XCTUnwrap(ChatBackup.export().threads.first { $0.conversation.id == id })
+        let backup = ChatBackup(format: "rikkars-ios-1", providers: [], assistants: [], threads: [exported], skills: [], memories: [])
+        try db.changeConversations([id], .trash)
+        XCTAssertTrue(try db.hasConversations(using: id))
+        XCTAssertTrue(try db.assistantIsInUse(id: id))
+        XCTAssertTrue(try db.conversations(inTrash: true).contains { $0.id == id })
+        XCTAssertFalse(try db.conversations().contains { $0.id == id })
+        XCTAssertFalse(try ChatBackup.export().threads.contains { $0.conversation.id == id })
+        let hidden = try await db.searchRecords()
+        XCTAssertFalse(hidden.contains { $0.thread.id == id })
+        XCTAssertEqual(try db.restore(backup), 0)
+        XCTAssertFalse(try db.conversations().contains { $0.id == id })
+        try db.changeConversations([id], .restore)
+        let restored = try XCTUnwrap(ChatBackup.export().threads.first { $0.conversation.id == id })
+        XCTAssertEqual(restored.pinned, true)
+        XCTAssertEqual(restored.metadata?.isArchived, true)
+        XCTAssertEqual(restored.metadata?.folderName, "测试")
+        XCTAssertEqual(restored.conversation.selectedModel, "original")
+        XCTAssertEqual(restored.summary?.summary, "摘要")
+        XCTAssertEqual(restored.assistantID, id)
+        XCTAssertEqual(restored.info[message.id]?.alternatives, ["原文", "另一版"])
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "draft." + id), "草稿")
+        let records = try await db.searchRecords()
+        XCTAssertTrue(records.contains { $0.messageID == message.id && $0.favorite && $0.role == .assistant })
+        try db.changeConversations([id], .trash)
+        try db.changeConversations([id], .purge)
+        XCTAssertNil(try db.trashDates()[id])
+        XCTAssertTrue(try db.messages(for: id).isEmpty)
+        XCTAssertTrue(try db.messageInfo(for: id).isEmpty)
+        XCTAssertNil(try db.conversationSummary(id: id))
+        XCTAssertFalse(try db.conversationMetadata().contains { $0.conversationID == id })
+        XCTAssertFalse(try db.hasConversations(using: id))
+        XCTAssertFalse(try db.assistantIsInUse(id: id))
+        XCTAssertFalse(ChatPreferences.strings("chat.pinned").contains(id))
+        XCTAssertNil(UserDefaults.standard.string(forKey: "draft." + id))
+    }
+
+    @MainActor func testBatchChangesRespectSelectionAndRejectStalePurge() throws {
+        let db = AppDatabase.shared
+        let ids = (0..<3).map { _ in UUID().uuidString }
+        defer { for id in ids { try? db.deleteConversation(id: id) } }
+        for id in ids { try db.save(ConversationRecord(id: id, title: id, providerID: "", createdAt: 1)) }
+        let pair = Set(ids.prefix(2))
+        try db.changeConversations(pair, .folder("  旅行  "))
+        try db.changeConversations(pair, .archive(true))
+        XCTAssertThrowsError(try db.changeConversations(pair, .folder(" ")))
+        let rows = try db.conversationMetadata().filter { ids.contains($0.conversationID) }
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.allSatisfy { $0.isArchived && $0.folderName == "旅行" })
+        XCTAssertThrowsError(try db.changeConversations(pair.union(["missing-" + ids[0]]), .trash))
+        XCTAssertTrue(try db.conversations().filter { pair.contains($0.id) }.count == 2)
+        try db.changeConversations(pair, .trash)
+        try db.changeConversations([ids[0]], .restore)
+        XCTAssertThrowsError(try db.changeConversations(pair, .purge))
+        XCTAssertThrowsError(try db.changeConversations(pair, .archive(false)))
+        XCTAssertTrue(try db.conversations(inTrash: true).contains { $0.id == ids[1] })
+        XCTAssertEqual(try db.conversations().filter { ids.contains($0.id) }.count, 2)
+        try db.changeConversations([ids[1]], .restore)
+        try db.changeConversations(pair, .folder(nil))
+        XCTAssertTrue(try db.conversationMetadata().filter { pair.contains($0.conversationID) }
+            .allSatisfy { $0.folderName == nil && $0.isArchived })
+    }
+
+    func testSearchRankingUnicodeScopeAndFavorites() async throws {
+        let thread = ConversationRecord(id: "thread", title: "Café 旅行", providerID: "p", createdAt: 1)
+        let other = ConversationRecord(id: "other", title: "其他", providerID: "p", createdAt: 2)
+        let records = [
+            SearchRecord(thread: thread, assistantID: nil, messageID: nil, text: thread.title, time: 1, role: .title),
+            SearchRecord(thread: thread, assistantID: "default-assistant", messageID: "a", text: "CAFE", time: 2, role: .user),
+            SearchRecord(thread: other, assistantID: "a", messageID: "b",
+                         text: String(repeating: "🌸", count: 90) + "café", time: 3, role: .assistant, favorite: true)
+        ]
+        var query = MessageQuery(text: " cafe ")
+        var hits = try await query.results(in: records)
+        XCTAssertEqual(hits.map(\.item.messageID), ["a", nil, "b"])
+        XCTAssertTrue(hits.last?.excerpt.hasPrefix("…") == true)
+        query.order = .latest
+        hits = try await query.results(in: records)
+        XCTAssertEqual(hits.first?.item.messageID, "b")
+        query.scope = .assistant(nil)
+        hits = try await query.results(in: records)
+        XCTAssertEqual(hits.count, 2)
+        query.scope = .conversation("thread")
+        query.favoritesOnly = true
+        hits = try await query.results(in: records)
+        XCTAssertTrue(hits.isEmpty)
+        query.scope = .all
+        query.role = .assistant
+        hits = try await query.results(in: records)
+        XCTAssertEqual(hits.map(\.item.messageID), ["b"])
+        query.text = "  "
+        hits = try await query.results(in: records)
+        XCTAssertTrue(hits.isEmpty)
+    }
+
+    func testSearchUsesDisplayTextWithoutEncodedMedia() throws {
+        let payload = StoredChatPayload(format: "rikkars-chat-v1", text: "查看附件", imageJPEGBase64: ["opaque"],
+                                       media: [InlineMedia(name: "文档.pdf", mime: "application/pdf", data: Data([1, 2]))])
+        let raw = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+        XCTAssertEqual(SearchRecord.body(raw), "查看附件\n▸ 文档.pdf")
+        XCTAssertEqual(SearchRecord.body("{普通消息}"), "{普通消息}")
+    }
+}

@@ -240,7 +240,7 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
     private func confirmDelete(_ provider: ProviderRecord) {
         do {
             guard try !AppDatabase.shared.hasConversations(using: provider.id) else {
-                showError("此 Provider 仍被会话使用。请先删除相关会话，再移除 Provider。")
+                showError("仍有会话使用此提供商。请先在聊天历史和回收站中检查相关会话。")
                 return
             }
         } catch {

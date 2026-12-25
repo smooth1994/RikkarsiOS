@@ -85,7 +85,7 @@ struct ProviderRequestConfigurationRecord: TableCodable {
     }
 }
 
-struct ConversationRecord: TableCodable {
+nonisolated struct ConversationRecord: TableCodable {
     var id: String
     var title: String
     var providerID: String
@@ -117,7 +117,7 @@ struct ConversationAssistantRecord: TableCodable {
     }
 }
 
-struct MessageRecord: TableCodable {
+nonisolated struct MessageRecord: TableCodable {
     var id: String
     var conversationID: String
     var role: String
@@ -133,6 +133,21 @@ struct MessageRecord: TableCodable {
         case createdAt = "created_at"
 
         static let objectRelationalMapping = TableBinding(CodingKeys.self)
+    }
+}
+
+// Keep the original rows and preferences intact until the user explicitly purges them.
+struct ConversationTrashRecord: TableCodable {
+    let conversationID: String
+    let deletedAt: Double
+
+    enum CodingKeys: String, CodingTableKey {
+        typealias Root = ConversationTrashRecord
+        case conversationID = "conversation_id"
+        case deletedAt = "deleted_at"
+        static let objectRelationalMapping = TableBinding(CodingKeys.self) {
+            BindColumnConstraint(conversationID, isPrimary: true)
+        }
     }
 }
 
@@ -317,7 +332,7 @@ struct MessageInfo: Codable {
     }
 }
 
-struct MessageInfoRow: TableCodable {
+nonisolated struct MessageInfoRow: TableCodable {
     var messageID: String
     var conversationID: String
     var payload: String
@@ -333,7 +348,7 @@ final class AppDatabase {
     static let assistantsTable = "assistants"
     static let providersTable = "providers"
     static let conversationsTable = "conversations"
-    static let messagesTable = "messages"
+    nonisolated static let messagesTable = "messages"
     static let conversationAssistantsTable = "conversation_assistants"
     static let conversationMetadataTable = "conversation_metadata"
     static let providerRequestConfigurationTable = "provider_request_configuration"
@@ -348,6 +363,7 @@ final class AppDatabase {
     private let database: Database
     private let assistantTable: Table<AssistantRecord>
     private let providerTable: Table<ProviderRecord>
+    private let trashTable: Table<ConversationTrashRecord>
     private let conversationTable: Table<ConversationRecord>
     private let conversationAssistantTable: Table<ConversationAssistantRecord>
     private let messageInfoTable: Table<MessageInfoRow>
@@ -375,6 +391,7 @@ final class AppDatabase {
         database = Database(at: appSupport.appendingPathComponent(filename).path)
         assistantTable = database.getTable(named: Self.assistantsTable, of: AssistantRecord.self)
         providerTable = database.getTable(named: Self.providersTable, of: ProviderRecord.self)
+        trashTable = database.getTable(named: "conversation_trash", of: ConversationTrashRecord.self)
         conversationTable = database.getTable(named: Self.conversationsTable, of: ConversationRecord.self)
         conversationAssistantTable = database.getTable(named: Self.conversationAssistantsTable, of: ConversationAssistantRecord.self)
         messageInfoTable = database.getTable(named: "message_info", of: MessageInfoRow.self)
@@ -392,6 +409,7 @@ final class AppDatabase {
         do {
             try database.create(table: Self.assistantsTable, of: AssistantRecord.self)
             try database.create(table: Self.providersTable, of: ProviderRecord.self)
+            try database.create(table: "conversation_trash", of: ConversationTrashRecord.self)
             try database.create(table: Self.conversationsTable, of: ConversationRecord.self)
             try database.create(table: "message_info", of: MessageInfoRow.self)
             try database.create(table: Self.messagesTable, of: MessageRecord.self)
@@ -413,7 +431,7 @@ final class AppDatabase {
 
 #if DEBUG
     func resetAndSeedForChatUITest() throws {
-        for conversation in try conversations() { try deleteConversation(id: conversation.id) }
+        try deleteAllConversations()
         for assistant in try assistants() { try deleteAssistant(id: assistant.id) }
         for provider in try providers() { try deleteProvider(id: provider.id) }
         if ProcessInfo.processInfo.arguments.contains("--unconfigured") { return }
@@ -436,6 +454,12 @@ final class AppDatabase {
             try append(MessageRecord(id:"sample-user",conversationID:thread.id,role:"user",content:"用一句话描写东京的春天。",createdAt:now + 2))
             let message = MessageRecord(id:"sample-reply",conversationID:thread.id,role:"assistant",content:"电车驶过目黑川时，窗外的樱花正一片片落在水面上。",createdAt:now + 3)
             try storeMessage(message,info:MessageInfo(model:provider.model,tokens:54))
+            if ProcessInfo.processInfo.arguments.contains("--library") {
+                let second = ConversationRecord(id: "sample-second", title: "京都旅行", providerID: provider.id, createdAt: now)
+                try save(second)
+                try storeMessage(MessageRecord(id: "second-reply", conversationID: second.id, role: "assistant",
+                                              content: "东京到京都的新干线", createdAt: now), info: MessageInfo(favorite: true))
+            }
             if ProcessInfo.processInfo.arguments.contains("--rich-reply") {
                 let fence = String(repeating:"\u{60}",count:3)
                 let content = """
@@ -526,7 +550,7 @@ final class AppDatabase {
     }
 
     func hasConversations(using providerID: String) throws -> Bool {
-        try conversations().contains { $0.providerID == providerID }
+        try conversationTable.getObject(where: ConversationRecord.CodingKeys.providerID == providerID) != nil
     }
 
     func save(_ conversation: ConversationRecord, assistantID: String? = nil) throws {
@@ -556,8 +580,9 @@ final class AppDatabase {
     }
 
     func deleteAllConversations() throws {
-        let ids = try conversations().map(\.id)
+        let ids = try conversationTable.getObjects().map(\.id)
         try database.run(transaction: { _ in
+            try self.trashTable.delete()
             try self.messageInfoTable.delete()
             try self.messageTable.delete()
             try self.conversationMetadataTable.delete()
@@ -569,15 +594,64 @@ final class AppDatabase {
     }
 
     func deleteConversation(id: String) throws {
-        try database.run(transaction: { _ in
-            try self.messageInfoTable.delete(where: MessageInfoRow.CodingKeys.conversationID == id)
-            try self.messageTable.delete(where: MessageRecord.CodingKeys.conversationID == id)
-            try self.conversationMetadataTable.delete(where: ConversationMetadataRecord.CodingKeys.conversationID == id)
-            try self.conversationSummaryTable.delete(where: ConversationSummaryRecord.CodingKeys.conversationID == id)
-            try self.conversationAssistantTable.delete(where: ConversationAssistantRecord.CodingKeys.conversationID == id)
-            try self.conversationTable.delete(where: ConversationRecord.CodingKeys.id == id)
-        })
+        try database.run(transaction: { _ in try self.eraseRows([id]) })
         ChatPreferences.removeConversationSettings(id)
+    }
+
+    private func eraseRows(_ ids: [String]) throws {
+        try messageInfoTable.delete(where: MessageInfoRow.CodingKeys.conversationID.in(ids))
+        try messageTable.delete(where: MessageRecord.CodingKeys.conversationID.in(ids))
+        try conversationMetadataTable.delete(where: ConversationMetadataRecord.CodingKeys.conversationID.in(ids))
+        try conversationSummaryTable.delete(where: ConversationSummaryRecord.CodingKeys.conversationID.in(ids))
+        try conversationAssistantTable.delete(where: ConversationAssistantRecord.CodingKeys.conversationID.in(ids))
+        try conversationTable.delete(where: ConversationRecord.CodingKeys.id.in(ids))
+        try trashTable.delete(where: ConversationTrashRecord.CodingKeys.conversationID.in(ids))
+    }
+
+    enum ConversationChange {
+        case archive(Bool), folder(String?), trash, restore, purge
+    }
+
+    /// Validate the whole selection inside the transaction. A stale selection must
+    /// never silently purge a restored conversation or apply only part of a batch.
+    func changeConversations(_ selection: Set<String>, _ change: ConversationChange) throws {
+        guard !selection.isEmpty else { return }
+        let ids = Array(selection)
+        try database.run(transaction: { _ in
+            let existing = try self.conversationTable.getObjects(where: ConversationRecord.CodingKeys.id.in(ids))
+            guard Set(existing.map(\.id)) == selection else { throw DatabaseError.staleSelection }
+            let inTrash = try self.trashTable.getObjects(where: ConversationTrashRecord.CodingKeys.conversationID.in(ids))
+            switch change {
+            case .restore, .purge:
+                guard Set(inTrash.map(\.conversationID)) == selection else { throw DatabaseError.staleSelection }
+                if case .purge = change {
+                    try self.eraseRows(ids)
+                } else {
+                    try self.trashTable.delete(where: ConversationTrashRecord.CodingKeys.conversationID.in(ids))
+                }
+            case .trash:
+                guard inTrash.isEmpty else { throw DatabaseError.staleSelection }
+                let now = Date().timeIntervalSince1970
+                try self.trashTable.insert(ids.map { ConversationTrashRecord(conversationID: $0, deletedAt: now) })
+            case .archive, .folder:
+                guard inTrash.isEmpty else { throw DatabaseError.staleSelection }
+                let key = ConversationMetadataRecord.CodingKeys.conversationID
+                let current = try self.conversationMetadataTable.getObjects(where: key.in(ids))
+                let lookup = Dictionary(current.map { ($0.conversationID, $0) }, uniquingKeysWith: { _, last in last })
+                let updated = try ids.map { id in
+                    var row = lookup[id] ?? ConversationMetadataRecord(conversationID: id, isArchived: false)
+                    if case .archive(let archived) = change { row.isArchived = archived }
+                    if case .folder(let name) = change {
+                        row.folderName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if row.folderName == "" { throw DatabaseError.invalidFolderName }
+                    }
+                    return row
+                }
+                try self.conversationMetadataTable.delete(where: key.in(ids))
+                try self.conversationMetadataTable.insert(updated)
+            }
+        })
+        if case .purge = change { ids.forEach { ChatPreferences.removeConversationSettings($0) } }
     }
 
     func createConversationBranch(from conversationID: String, through messageID: String) throws -> (ConversationRecord, String?) {
@@ -614,8 +688,58 @@ final class AppDatabase {
         return (branch, assistantID)
     }
 
-    func conversations() throws -> [ConversationRecord] {
-        try conversationTable.getObjects().sorted { $0.createdAt > $1.createdAt }
+    func searchRecords() async throws -> [SearchRecord] {
+        let threads = try conversations()
+        let links = try conversationAssistantTable.getObjects()
+        let assistants = Dictionary(links.map { ($0.conversationID, $0.assistantID) }, uniquingKeysWith: { _, last in last })
+        return try await Self.readSearchRecords(path: database.path, threads: threads, assistants: assistants)
+    }
+
+    // A single cursor per table avoids N scans for N threads. Only retain the
+    // searchable text, never the original attachment payloads, in the index.
+    @concurrent private static func readSearchRecords(
+        path: String, threads: [ConversationRecord], assistants: [String: String]
+    ) async throws -> [SearchRecord] {
+        struct Flags: Decodable { let favorite: Bool? }
+        let db = Database(at: path)
+        let visible = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var records = threads.map {
+            SearchRecord(thread: $0, assistantID: assistants[$0.id], messageID: nil,
+                         text: $0.title, time: $0.createdAt, role: .title)
+        }
+        guard !threads.isEmpty else { return records }
+        var favorites = Set<String>()
+        let decoder = JSONDecoder()
+        let info = try db.prepareSelect(of: MessageInfoRow.self, fromTable: "message_info")
+        while let row = try info.nextObject(of: MessageInfoRow.self) {
+            try Task.checkCancellation()
+            if visible[row.conversationID] != nil,
+               (try? decoder.decode(Flags.self, from: Data(row.payload.utf8)))?.favorite == true {
+                favorites.insert(row.messageID)
+            }
+        }
+        let messages = try db.prepareSelect(of: MessageRecord.self, fromTable: messagesTable)
+        while let message = try messages.nextObject(of: MessageRecord.self) {
+            try Task.checkCancellation()
+            guard let thread = visible[message.conversationID] else { continue }
+            records.append(SearchRecord(thread: thread, assistantID: assistants[thread.id], messageID: message.id,
+                text: SearchRecord.body(message.content), time: message.createdAt,
+                role: .init(message.role), favorite: favorites.contains(message.id)))
+        }
+        return records
+    }
+
+    func trashDates() throws -> [String: Double] {
+        Dictionary(uniqueKeysWithValues: try trashTable.getObjects().map { ($0.conversationID, $0.deletedAt) })
+    }
+
+    func conversations(inTrash: Bool = false) throws -> [ConversationRecord] {
+        let dates = try trashDates()
+        return try conversationTable.getObjects().filter { (dates[$0.id] != nil) == inTrash }.sorted {
+            let a = dates[$0.id] ?? $0.createdAt
+            let b = dates[$1.id] ?? $1.createdAt
+            return a == b ? $0.createdAt > $1.createdAt : a > b
+        }
     }
 
     func conversationMetadata() throws -> [ConversationMetadataRecord] {
@@ -623,25 +747,11 @@ final class AppDatabase {
     }
 
     func setArchived(_ isArchived: Bool, conversationID: String) throws {
-        let current = try conversationMetadataTable.getObjects().first { $0.conversationID == conversationID }
-        let updated = ConversationMetadataRecord(
-            conversationID: conversationID,
-            isArchived: isArchived,
-            folderName: current?.folderName
-        )
-        try database.run(transaction: { _ in
-            try self.conversationMetadataTable.delete(where: ConversationMetadataRecord.CodingKeys.conversationID == conversationID)
-            try self.conversationMetadataTable.insert([updated])
-        })
+        try changeConversations([conversationID], .archive(isArchived))
     }
 
     func setFolder(_ folderName: String?, conversationID: String) throws {
-        let current = try conversationMetadataTable.getObjects().first { $0.conversationID == conversationID }
-        let updated = ConversationMetadataRecord(conversationID: conversationID, isArchived: current?.isArchived ?? false, folderName: folderName)
-        try database.run(transaction: { _ in
-            try self.conversationMetadataTable.delete(where: ConversationMetadataRecord.CodingKeys.conversationID == conversationID)
-            try self.conversationMetadataTable.insert([updated])
-        })
+        try changeConversations([conversationID], .folder(folderName))
     }
 
     func folderNames() throws -> [String] {
@@ -907,6 +1017,7 @@ final class AppDatabase {
 }
 
 enum DatabaseError: LocalizedError {
+    case staleSelection
     case conversationNotFound
     case branchPointNotFound
     case invalidFolderName
@@ -918,6 +1029,7 @@ enum DatabaseError: LocalizedError {
     case memoryTableDocumentNotFound
     var errorDescription: String? {
         switch self {
+        case .staleSelection: return "所选会话已发生变化，请重新选择。"
         case .conversationNotFound: return "找不到要分支的会话。"
         case .branchPointNotFound: return "找不到可用的用户消息作为分支起点。"
         case .invalidFolderName: return "文件夹名称不能为空。"
@@ -938,7 +1050,7 @@ extension AppDatabase {
 
     func restore(_ backup: ChatBackup) throws -> Int {
         guard backup.format == "rikkars-ios-1" else { throw CocoaError(.fileReadCorruptFile) }
-        var threadIDs = Set(try conversations().map(\.id))
+        var threadIDs = Set(try conversationTable.getObjects().map(\.id))
         var assistantIDs = Set(try assistants().map(\.id))
         let localProviders = try providers()
         var providerMapping = [String:String]()

@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 import SnapKit
 
-struct SignedThinking: Codable {
+nonisolated struct SignedThinking: Codable {
     var text = ""
     var signature = ""
     var redacted: String?
@@ -26,7 +26,7 @@ struct ChatTurn {
     }
 }
 
-struct OpenAIToolCall: Codable, Equatable {
+nonisolated struct OpenAIToolCall: Codable, Equatable {
     struct Function: Codable, Equatable {
         var name: String
         var arguments: String
@@ -53,7 +53,7 @@ struct AgentToolDefinition {
     }
 }
 
-struct StoredAgentToolCallsPayload: Codable {
+nonisolated struct StoredAgentToolCallsPayload: Codable {
     let format: String
     let text: String
     let toolCalls: [OpenAIToolCall]
@@ -74,7 +74,7 @@ struct StoredAgentToolCallsPayload: Codable {
     }
 }
 
-struct StoredToolResultPayload: Codable {
+nonisolated struct StoredToolResultPayload: Codable {
     let format: String
     let toolCallID: String
     let name: String
@@ -113,7 +113,7 @@ struct InlineMedia: Codable, Sendable {
     let data: Data
 }
 
-struct StoredChatPayload: Codable {
+nonisolated struct StoredChatPayload: Codable {
     let format: String
     let text: String
     let imageJPEGBase64: [String]

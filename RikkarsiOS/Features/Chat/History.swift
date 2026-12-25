@@ -6,31 +6,30 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
   UITableViewDelegate
 {
   private let tableView = UITableView(frame: .zero, style: .plain)
-  private let scopeControl = UISegmentedControl(items: ["会话", "已归档"])
+  private let scopeControl = UISegmentedControl(items: ["会话", "已归档", "回收站"])
   private var conversations: [ConversationRecord] = []
   private var archivedConversationIDs = Set<String>()
   private var selectedFolder: String?
-  private var pendingDeletion: ConversationRecord?
-  private var deletionTask: Task<Void, Never>?
-  private var banner: UIView?
   private var folderByID: [String: String] = [:]
+  private var deletedAt: [String: Double] = [:]
+  private var selected = Set<String>()
+  private var selecting = false
+  private var inTrash: Bool { scopeControl.selectedSegmentIndex == 2 }
+  private let summary = UI.label("", 13, color: Ink.onSurfaceVariant, lines: 2)
+  private let empty = UI.label("", 16, color: Ink.onSurfaceVariant, lines: 0)
+  private let actions = UI.stack(axis: .horizontal)
+  private let db = AppDatabase.shared
+  private var root: ChatViewController? {
+    navigationController?.viewControllers.first as? ChatViewController
+  }
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = "聊天历史"
     view.backgroundColor = Ink.surfaceContainer
-    navigationItem.rightBarButtonItems = [
-      UIBarButtonItem(
-        image: UI.icon("trash"), primaryAction: UIAction { [weak self] _ in self?.deleteAll() }),
-      UIBarButtonItem(
-        image: UI.icon("magnifyingglass"),
-        primaryAction: UIAction { [weak self] _ in self?.push(GlobalSearchViewController()) }),
-      UIBarButtonItem(
-        image: UI.icon("folder"), style: .plain, target: self, action: #selector(chooseFolder)),
-    ]
-    navigationItem.rightBarButtonItems?[0].accessibilityLabel = "删除全部对话"
-    navigationItem.rightBarButtonItems?[1].accessibilityLabel = "搜索消息"
-    navigationItem.rightBarButtonItems?[2].accessibilityLabel = "文件夹"
+    empty.textAlignment = .center
+    tableView.backgroundView = empty
+    actions.distribution = .fillEqually
+    scopeControl.accessibilityIdentifier = "history.scope"
     tableView.separatorStyle = .none
     tableView.backgroundColor = .clear
     scopeControl.selectedSegmentTintColor = Ink.primaryContainer
@@ -39,18 +38,13 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
     tableView.dataSource = self
     tableView.delegate = self
     tableView.register(UITableViewCell.self, forCellReuseIdentifier: "ConversationCell")
-    view.addSubview(scopeControl)
-    view.addSubview(tableView)
-    scopeControl.snp.makeConstraints {
-      $0.top.equalTo(view.safeAreaLayoutGuide).offset(8)
-      $0.leading.trailing.equalTo(view.layoutMarginsGuide)
-    }
-    tableView.snp.makeConstraints {
-      $0.top.equalTo(scopeControl.snp.bottom).offset(8)
+    let column = UI.stack([scopeControl, summary, tableView, actions], spacing: 10)
+    view.addSubview(column)
+    column.snp.makeConstraints {
+      $0.top.bottom.equalTo(view.safeAreaLayoutGuide).inset(8)
       $0.leading.trailing.equalTo(view.safeAreaLayoutGuide).inset(16)
-      $0.bottom.equalTo(view.safeAreaLayoutGuide)
     }
-    reloadConversations()
+    summary.setContentCompressionResistancePriority(.required, for: .vertical)
   }
 
   override func viewWillAppear(_ animated: Bool) {
@@ -60,38 +54,107 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
 
   private func reloadConversations() {
     do {
-      let metadata = try AppDatabase.shared.conversationMetadata()
+      let metadata = try db.conversationMetadata()
       let pinned = Set(ChatPreferences.strings("chat.pinned"))
       folderByID = [:]
       metadata.forEach { folderByID[$0.conversationID] = $0.folderName }
       archivedConversationIDs = Set(metadata.filter(\.isArchived).map(\.conversationID))
-      conversations = try AppDatabase.shared.conversations().filter { conversation in
-        conversation.id != self.pendingDeletion?.id
-          && archivedConversationIDs.contains(conversation.id)
-            == (scopeControl.selectedSegmentIndex == 1)
-          && (selectedFolder == nil
-            || (selectedFolder == ""
-              ? metadata.first { $0.conversationID == conversation.id }?.folderName == nil
-              : metadata.first { $0.conversationID == conversation.id }?.folderName
-                == selectedFolder))
-      }.sorted { a, b in
-        if pinned.contains(a.id) != pinned.contains(b.id) { return pinned.contains(a.id) }
-        return a.createdAt > b.createdAt
+      deletedAt = inTrash ? try db.trashDates() : [:]
+      conversations = try db.conversations(inTrash: inTrash)
+      if !inTrash {
+        conversations = conversations.filter { item in
+          archivedConversationIDs.contains(item.id) == (scopeControl.selectedSegmentIndex == 1)
+            && (selectedFolder == nil || (folderByID[item.id] ?? "") == selectedFolder)
+        }.sorted { a, b in
+          if pinned.contains(a.id) != pinned.contains(b.id) { return pinned.contains(a.id) }
+          return a.createdAt > b.createdAt
+        }
       }
     } catch {
       conversations = []
       showError("读取会话失败：\(error.localizedDescription)")
     }
+    selected.formIntersection(conversations.map(\.id))
+    updateControls()
+    tableView.reloadData()
+  }
+
+  private func updateControls() {
+    let count = conversations.count
+    title = selecting ? "已选 \(selected.count) 项" : "聊天历史"
+    let folder = selectedFolder.map { $0.isEmpty ? "未分类" : $0 } ?? "全部文件夹"
+    summary.text = inTrash ? "\(count) 个会话 · 手动清空前保留，不包含在备份中" : "\(folder) · \(count) 个会话"
+    empty.text = ["暂无会话", "暂无归档会话", "回收站为空"][scopeControl.selectedSegmentIndex]
+    empty.isHidden = count > 0
+    actions.isHidden = !selecting
+    actions.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    scopeControl.isEnabled = !selecting
+    let toggle = UIBarButtonItem(title: selecting ? "取消" : "选择", style: .plain,
+                                 target: self, action: #selector(toggleSelection))
+    toggle.accessibilityIdentifier = "history.select"
+    toggle.isEnabled = selecting || count > 0
+    if selecting {
+      let all = UIBarButtonItem(title: selected.count == count ? "全不选" : "全选", style: .plain,
+                                target: self, action: #selector(toggleAllVisible))
+      navigationItem.rightBarButtonItems = [toggle, all]
+      if inTrash {
+        addAction("恢复") { [weak self] in self?.applySelection(.restore) }
+        addAction("永久删除", destructive: true) { [weak self] in self?.confirmRemoval() }
+      } else {
+        let archived = scopeControl.selectedSegmentIndex == 1
+        addAction(archived ? "取消归档" : "归档") { [weak self] in self?.applySelection(.archive(!archived)) }
+        addAction("移动") { [weak self] in self?.moveSelection() }
+        addAction("回收站", destructive: true) { [weak self] in self?.confirmRemoval() }
+      }
+    } else if inTrash {
+      let clear = UIBarButtonItem(title: "清空", style: .plain, target: self, action: #selector(emptyTrash))
+      clear.tintColor = .systemRed
+      clear.isEnabled = count > 0
+      navigationItem.rightBarButtonItems = [toggle, clear]
+    } else {
+      let search = UIBarButtonItem(image: UI.icon("magnifyingglass"),
+        primaryAction: UIAction { [weak self] _ in self?.push(GlobalSearchViewController()) })
+      let folders = UIBarButtonItem(image: UI.icon(selectedFolder == nil ? "folder" : "folder.fill"),
+        style: .plain, target: self, action: #selector(chooseFolder))
+      search.accessibilityLabel = "搜索消息"
+      folders.accessibilityLabel = "文件夹"
+      navigationItem.rightBarButtonItems = [toggle, search, folders]
+    }
+  }
+
+  private func addAction(_ title: String, destructive: Bool = false, action: @escaping () -> Void) {
+    let button = UI.pill(title, selected: !destructive, action: action)
+    if destructive { button.configuration?.baseForegroundColor = .systemRed }
+    button.accessibilityIdentifier = "history.action." + title
+    button.isEnabled = !selected.isEmpty
+    button.snp.makeConstraints { $0.height.equalTo(46).priority(999) }
+    actions.addArrangedSubview(button)
+  }
+
+  @objc private func toggleSelection() {
+    selecting.toggle()
+    selected.removeAll()
+    updateControls()
+    tableView.reloadData()
+  }
+
+  @objc private func toggleAllVisible() {
+    selected = selected.count == conversations.count ? [] : Set(conversations.map(\.id))
+    updateControls()
     tableView.reloadData()
   }
 
   @objc private func scopeChanged() {
-    title = scopeControl.selectedSegmentIndex == 0 ? "聊天历史" : "已归档"
+    selectedFolder = nil
     reloadConversations()
   }
 
+  private func folderNames() -> [String] {
+    Set(((try? db.folderNames()) ?? []) + ChatPreferences.strings("emptyFolders")).sorted()
+  }
+
   @objc private func chooseFolder() {
-    let folders = (try? AppDatabase.shared.folderNames()) ?? []
+    let folders = folderNames()
     let alert = UIAlertController(title: "筛选文件夹", message: nil, preferredStyle: .actionSheet)
     alert.addAction(
       UIAlertAction(title: "全部会话", style: .default) { [weak self] _ in
@@ -114,13 +177,13 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
       UIAlertAction(title: "管理文件夹…", style: .default) { [weak self] _ in self?.manageFolders() })
     alert.addAction(UIAlertAction(title: "取消", style: .cancel))
     if let popover = alert.popoverPresentationController {
-      popover.barButtonItem = navigationItem.rightBarButtonItem
+      popover.barButtonItem = navigationItem.rightBarButtonItems?.last
     }
     present(alert, animated: true)
   }
 
   private func manageFolders() {
-    let folders = (try? AppDatabase.shared.folderNames()) ?? []
+    let folders = folderNames()
     guard !folders.isEmpty else {
       showError("还没有文件夹。可在会话菜单中创建文件夹。")
       return
@@ -139,7 +202,7 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
     }
     menu.addAction(UIAlertAction(title: "取消", style: .cancel))
     if let popover = menu.popoverPresentationController {
-      popover.barButtonItem = navigationItem.rightBarButtonItem
+      popover.barButtonItem = navigationItem.rightBarButtonItems?.last
     }
     present(menu, animated: true)
   }
@@ -152,7 +215,13 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
       UIAlertAction(title: "保存", style: .default) { [weak self, weak alert] _ in
         guard let self, let name = alert?.textFields?.first?.text else { return }
         do {
+          let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
           try AppDatabase.shared.renameFolder(oldName, to: name)
+          var stored = Set(ChatPreferences.strings("emptyFolders"))
+          if stored.remove(oldName) != nil {
+            stored.insert(name)
+            ChatPreferences.defaults.set(stored.sorted(), forKey: "emptyFolders")
+          }
           if self.selectedFolder == oldName { self.selectedFolder = name }
           self.reloadConversations()
         } catch { self.showError("重命名失败：\(error.localizedDescription)") }
@@ -168,6 +237,7 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
       UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
         do {
           try AppDatabase.shared.deleteFolder(name)
+          ChatPreferences.defaults.set(ChatPreferences.strings("emptyFolders").filter { $0 != name }, forKey: "emptyFolders")
           if self?.selectedFolder == name { self?.selectedFolder = nil }
           self?.reloadConversations()
         } catch { self?.showError("删除失败：\(error.localizedDescription)") }
@@ -184,19 +254,37 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
     var content = cell.defaultContentConfiguration()
     content.text = conversations[indexPath.row].title
     let item = conversations[indexPath.row]
-    let date = Date(timeIntervalSince1970: item.createdAt).formatted(
+    let date = Date(timeIntervalSince1970: deletedAt[item.id] ?? item.createdAt).formatted(
       date: .abbreviated, time: .shortened)
     let folder = folderByID[item.id]
-    content.secondaryText = folder.map { "\(date) · 📁 \($0)" } ?? date
+    let location = folder.map { " · " + $0 } ?? ""
+    let archive = archivedConversationIDs.contains(item.id) ? " · 已归档" : ""
+    content.secondaryText = inTrash ? "移入于 " + date + archive + location : date + location
+    content.secondaryTextProperties.numberOfLines = 2
     content.textProperties.font = .systemFont(ofSize: 16, weight: .medium)
     content.textProperties.numberOfLines = 2
     content.textProperties.color = Ink.onSurface
     content.secondaryTextProperties.color = Ink.onSurfaceVariant
     content.directionalLayoutMargins = .init(top: 20, leading: 16, bottom: 20, trailing: 8)
     let pinned = ChatPreferences.strings("chat.pinned").contains(item.id)
-    if pinned { content.image = UI.icon("pin.fill", 14) }
+    cell.accessoryView = nil
+    cell.accessibilityIdentifier = "history.thread." + item.id
+    cell.accessibilityTraits = selecting && selected.contains(item.id) ? [.selected, .button] : .button
+    if selecting {
+      content.image = UI.icon(selected.contains(item.id) ? "checkmark.circle.fill" : "circle", 22)
+      content.imageProperties.tintColor = Ink.primary
+    } else if pinned { content.image = UI.icon("pin.fill", 14) }
     cell.contentConfiguration = content
     cell.backgroundConfiguration = UI.listCard()
+    if selecting { return cell }
+    if inTrash {
+      let restore = UI.button("arrow.uturn.backward", "恢复", side: 44) { [weak self] in
+        self?.apply([item.id], .restore)
+      }
+      restore.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+      cell.accessoryView = restore
+      return cell
+    }
     let button = UI.button(pinned ? "pin.slash" : "pin", pinned ? "取消置顶" : "置顶", side: 40) {
       [weak self] in
       ChatPreferences.toggle("chat.pinned", item.id)
@@ -210,22 +298,43 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
   func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
     let conversation = conversations[indexPath.row]
-    (navigationController?.viewControllers.first as? ChatViewController)?.openThread(conversation)
+    if selecting {
+      if !selected.insert(conversation.id).inserted { selected.remove(conversation.id) }
+      updateControls()
+      tableView.reloadRows(at: [indexPath], with: .none)
+    } else if inTrash {
+      choose(conversation.title, options: [
+        ("恢复", { [weak self] in self?.apply([conversation.id], .restore) }),
+        ("永久删除…", { [weak self] in self?.confirmRemoval([conversation.id]) })
+      ], at: tableView.cellForRow(at: indexPath))
+    } else {
+      root?.openThread(conversation)
+    }
   }
 
   func tableView(
     _ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
   ) -> UISwipeActionsConfiguration? {
     let conversation = conversations[indexPath.row]
+    guard !selecting else { return nil }
+    if inTrash {
+      let purge = UIContextualAction(style: .destructive, title: "永久删除") { [weak self] _, _, done in
+        done(true)
+        self?.confirmRemoval([conversation.id])
+      }
+      let configuration = UISwipeActionsConfiguration(actions: [purge])
+      configuration.performsFirstActionWithFullSwipe = false
+      return configuration
+    }
     let rename = UIContextualAction(style: .normal, title: "重命名") { [weak self] _, _, completion in
       completion(true)
       self?.rename(conversation)
     }
     rename.backgroundColor = .systemBlue
-    let delete = UIContextualAction(style: .destructive, title: "删除") {
+    let delete = UIContextualAction(style: .destructive, title: "回收站") {
       [weak self] _, _, completion in
       completion(true)
-      self?.confirmDelete(conversation)
+      self?.confirmRemoval([conversation.id])
     }
     return UISwipeActionsConfiguration(actions: [delete, rename])
   }
@@ -234,6 +343,7 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
     _ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint
   ) -> UIContextMenuConfiguration? {
     let conversation = conversations[indexPath.row]
+    guard !selecting, !inTrash else { return nil }
     let isArchived = archivedConversationIDs.contains(conversation.id)
     return UIContextMenuConfiguration(identifier: conversation.id as NSString, previewProvider: nil)
     { [weak self] _ in
@@ -251,11 +361,11 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
         self?.rename(conversation)
       }
       let delete = UIAction(
-        title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive
+        title: "移入回收站", image: UIImage(systemName: "trash"), attributes: .destructive
       ) { _ in
-        self?.confirmDelete(conversation)
+        self?.confirmRemoval([conversation.id])
       }
-      let folderNames = (try? AppDatabase.shared.folderNames()) ?? []
+      let folderNames = self?.folderNames() ?? []
       let folderActions = folderNames.map { name in
         UIAction(title: name, image: UIImage(systemName: "folder")) { _ in
           do {
@@ -334,89 +444,56 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
     present(alert, animated: true)
   }
 
-  private func confirmDelete(_ conversation: ConversationRecord) {
-    let root = navigationController?.viewControllers.first as? ChatViewController
-    let deletingCurrent = root?.conversation.id == conversation.id
-    if deletingCurrent && root?.busy == true {
-      notice("请先停止当前任务")
-      return
-    }
-    commitDelete()
-    pendingDeletion = conversation
-    reloadConversations()
-    let undo = UI.pill("撤销", selected: true) { [weak self] in
-      self?.cancelDelete()
-      self?.reloadConversations()
-    }
-    let row = UI.stack([UI.label("会话已删除", 15, color: Ink.surface), undo], axis: .horizontal)
-    row.isLayoutMarginsRelativeArrangement = true
-    row.layoutMargins = .init(top: 9, left: 16, bottom: 9, right: 10)
-    row.backgroundColor = Ink.onSurface
-    row.layer.cornerRadius = 14
-    view.addSubview(row)
-    row.snp.makeConstraints {
-      $0.leading.trailing.bottom.equalTo(view.safeAreaLayoutGuide).inset(16)
-    }
-    banner = row
-    deletionTask = Task { [weak self] in
-      try? await Task.sleep(nanoseconds: 6_000_000_000)
-      if !Task.isCancelled { self?.commitDelete() }
-    }
-  }
-
-  private func cancelDelete() {
-    deletionTask?.cancel()
-    deletionTask = nil
-    pendingDeletion = nil
-    banner?.removeFromSuperview()
-    banner = nil
-  }
-
-  private func commitDelete(replaceRoot: Bool = true) {
-    guard let item = pendingDeletion else { return }
-    cancelDelete()
-    do {
-      try AppDatabase.shared.deleteConversation(id: item.id)
-      if replaceRoot, let nav = navigationController,
-        (nav.viewControllers.first as? ChatViewController)?.conversation.id == item.id
-      {
-        nav.setViewControllers(
-          [ChatViewController.newChat()] + Array(nav.viewControllers.dropFirst()), animated: false)
-      }
-    } catch {
-      reloadConversations()
-      showError(error.localizedDescription)
-    }
-  }
-
-  override func viewWillDisappear(_ animated: Bool) {
-    super.viewWillDisappear(animated)
-    if pendingDeletion != nil { commitDelete(replaceRoot: false) }
-  }
-
-  private func deleteAll() {
-    let root = navigationController?.viewControllers.first as? ChatViewController
-    guard root?.busy != true else {
-      notice("请先停止当前任务")
-      return
-    }
-    confirm("删除全部对话", detail: "确定要删除所有对话吗？此操作无法撤销。", button: "删除") { [weak self] in
-      guard let self else { return }
-      self.cancelDelete()
-      do {
-        try AppDatabase.shared.deleteAllConversations()
-        if root?.isPersisted == true {
-          self.navigationController?.setViewControllers(
-            [ChatViewController.newChat(), self], animated: false)
+  private func moveSelection() {
+    var choices: [(String, () -> Void)] = [
+      ("未分类", { [weak self] in self?.applySelection(.folder(nil)) }),
+      ("新建文件夹…", { [weak self] in
+        self?.ask("新建文件夹", hint: "文件夹名称") { [weak self] name in
+          self?.applySelection(.folder(name))
         }
-        self.reloadConversations()
-      } catch { self.showError(error.localizedDescription) }
+      })
+    ]
+    for name in folderNames() {
+      choices.append((name, { [weak self] in self?.applySelection(.folder(name)) }))
+    }
+    choose("移动到文件夹", options: choices, at: actions)
+  }
+
+  @objc private func emptyTrash() {
+    confirmRemoval(Set(conversations.map(\.id)))
+  }
+
+  private func confirmRemoval(_ ids: Set<String>? = nil) {
+    let targets = ids ?? selected
+    let permanent = inTrash
+    let verb = permanent ? "永久删除" : "移入回收站"
+    let title = permanent ? "永久删除 \(targets.count) 个会话？" : "将 \(targets.count) 个会话移入回收站？"
+    let detail = permanent ? "消息、附件、收藏和草稿都将删除，此操作无法撤销。" : "可在聊天历史的回收站中恢复。"
+    confirm(title, detail: detail, button: verb) { [weak self] in
+      self?.apply(targets, permanent ? .purge : .trash)
     }
   }
 
-  private func showError(_ message: String) {
-    let alert = UIAlertController(title: "操作失败", message: message, preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: "好", style: .default))
-    present(alert, animated: true)
+  private func applySelection(_ change: AppDatabase.ConversationChange) {
+    apply(selected, change)
   }
+
+  private func apply(_ ids: Set<String>, _ change: AppDatabase.ConversationChange) {
+    var replaceChat = false
+    if case .trash = change, let current = root, ids.contains(current.conversation.id) {
+      guard !current.busy else { notice("请先停止当前任务"); return }
+      replaceChat = true
+    }
+    do {
+      try db.changeConversations(ids, change)
+      if replaceChat, let nav = navigationController {
+        nav.setViewControllers([ChatViewController.newChat()] + Array(nav.viewControllers.dropFirst()), animated: false)
+      }
+      selecting = false
+      selected.removeAll()
+    } catch { showError(error.localizedDescription) }
+    reloadConversations()
+  }
+
+  private func showError(_ message: String) { notice("操作失败", message) }
 }
