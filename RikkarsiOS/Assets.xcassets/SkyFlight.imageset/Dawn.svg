@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="156" viewBox="0 0 360 156">
+  <defs>
+    <linearGradient id="sky" x1="0%" y1="100%" x2="76%" y2="0%">
+      <stop stop-color="#FBE9F2"/><stop offset=".49" stop-color="#E4E8FF"/><stop offset="1" stop-color="#ABC7FF"/>
+    </linearGradient>
+    <linearGradient id="mist" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop stop-color="#FFFCF6"/><stop offset="1" stop-color="#F5CEEA"/>
+    </linearGradient>
+    <linearGradient id="hill" x1="0%" y1="0%" x2="100%" y2="35%">
+      <stop stop-color="#CBBFFA"/><stop offset="1" stop-color="#88A3FA"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop stop-color="#879FFF"/><stop offset="1" stop-color="#485ADB"/>
+    </linearGradient>
+    <linearGradient id="fur" x1="25%" y1="0%" x2="70%" y2="100%">
+      <stop stop-color="#FFFFFF"/><stop offset=".62" stop-color="#FFFBFA"/><stop offset="1" stop-color="#E1DCFF"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h360v156H0z"/>
+  <circle cx="313" cy="50" r="38" fill="#FFF4DC" opacity=".22"/>
+  <circle cx="313" cy="50" r="29" fill="#FFE9C3"/>
+  <path fill="#FFFFFF" opacity=".55" d="M124 24q5-7 15-5c4-14 28-15 35-2q12-3 19 7zM316 63q6-9 17-7c5-14 22-16 34-11v18z"/>
+  <path fill="url(#mist)" d="M0 118q16-12 29 2 16-4 28 10c24-16 50-13 65-4q23-22 57-11c13-17 41-23 62-13q26-8 47 6c8-17 20-24 37-20 7-19 25-23 35-23v91H0z"/>
+  <path fill="#E6D0F6" d="M0 138q32-12 77 2t90-3q49-22 85-15t67-10q20-12 41-13v57H0z"/>
+  <path fill="url(#hill)" d="M0 137q38-10 87 10t97-4q40-20 99-11 36 6 77-14v38H0z"/>
+  <path fill="#667EE3" opacity=".55" d="M188 156q32-13 78-10t94-14v24z"/>
+  <path stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="4 5" fill="none" d="M39 150C100 126 138 143 167 118C191 96 169 85 161 98C147 121 189 126 224 100"/>
+  <path fill="#FFFFFF" d="M194 33q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9M332 91q1 7 7 8-6 1-7 8-1-7-7-8 6-1 7-8M276 10q1 5 5 6-4 1-5 6-1-5-5-6 4-1 5-6"/>
+  <path fill="#FFC56C" d="M206 61q1 6 6 7-5 1-6 7-1-6-6-7 5-1 6-7M312 110q1 5 5 6-4 1-5 6-1-5-5-6 4-1 5-6"/>
+  <circle fill="#FFFFFF" cx="221" cy="25" r="2"/><circle fill="#FFFFFF" cx="300" cy="103" r="2"/>
+  <circle fill="#FFFFFF" cx="345" cy="18" r="2"/><circle fill="#FFFFFF" cx="174" cy="60" r="1.5"/>
+  <!-- Far wing and the scarf blowing behind the pilot. -->
+  <path fill="#8D9DEE" d="M184 90l143-26-92 43z"/>
+  <path fill="#FFFDFB" d="M184 90l143-26-114 35z"/>
+  <path fill="#EE6287" d="M240 78c-28 6-27-18-52 0l10 1-3 8c15-15 29 13 47-1z"/>
+  <path fill="#FF9DB0" d="M240 78c-27 9-28-13-52 0 25-18 24 6 52 0z"/>
+  <path fill="#E4E6FF" d="M230 104q1-23 14-29l25 3q10 9 10 22z"/>
+  <path fill="url(#fur)" d="M238 51c-8-9-20-26-12-31 9-6 20 13 25 23l7-1c-1-12-5-30 4-31 10-2 11 18 9 35q13 6 16 19c5 20-15 28-36 26-24-2-35-21-13-40z"/>
+  <path fill="#FFC0CD" d="M240 48c-6-8-14-21-11-23 4-3 13 12 17 20zm22-6c-1-13-3-25 0-26 4-1 6 13 4 27z"/>
+  <path fill="#FB708C" d="M231 76c11 12 30 12 43 7q5-1 4 5c-10 9-43 8-49-6q-2-5 2-6"/>
+  <ellipse cx="247" cy="72" rx="5.7" ry="3.1" fill="#FFB8C5"/><ellipse cx="281" cy="68" rx="4.6" ry="2.8" fill="#FFB8C5"/>
+  <g fill="#2A315D">
+    <ellipse cx="251" cy="65" rx="2.6" ry="3.9"/><ellipse cx="278" cy="61.5" rx="2.4" ry="3.7"/>
+  </g>
+  <path fill="none" stroke="#37385D" stroke-linecap="round" stroke-width="1.7" d="M261 70q3 4 5-1 3 4 5-1"/>
+  <path fill="#374DBC" d="M218 104l109-40-88 69z"/>
+  <path fill="#AFC2FF" d="M239 133l7-24 81-45z"/>
+  <path fill="url(#wing)" d="M209 114l118-50-54 67z"/>
+  <path fill="#FDFDFF" d="M209 114l118-50-92 57z"/>
+  <path fill="url(#fur)" d="M243 96q-6-7 1-10c7-3 20 8 13 13q-6 4-14-3zM274 88q-4-9 3-10c8-1 13 7 9 10q-6 5-12 0z"/>
+  <path fill="#FFFAFA" opacity=".9" d="M270 110q1 4 5 5-4 1-5 5-1-4-5-5 4-1 5-5z"/>
+</svg>

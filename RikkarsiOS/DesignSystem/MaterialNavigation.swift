@@ -17,19 +17,19 @@ final class MaterialNavigation: UINavigationController, UINavigationControllerDe
     appearance.backgroundColor = Ink.surfaceContainer
     appearance.shadowColor = .clear
     appearance.largeTitleTextAttributes = [
-      .foregroundColor: Ink.onSurface, .font: UIFont.systemFont(ofSize: 28),
+      .foregroundColor: Ink.onSurface, .font: UIFont.systemFont(ofSize: 31, weight: .bold),
     ]
     navigationBar.prefersLargeTitles = true
     appearance.titleTextAttributes = [
-      .foregroundColor: Ink.onSurface, .font: UIFont.systemFont(ofSize: 21),
+      .foregroundColor: Ink.onSurface, .font: UIFont.systemFont(ofSize: 18, weight: .semibold),
     ]
     let back = UIImage(
-      systemName: "arrow.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19))
+      systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19))
     appearance.setBackIndicatorImage(back, transitionMaskImage: back)
     navigationBar.standardAppearance = appearance
     navigationBar.scrollEdgeAppearance = appearance
     navigationBar.compactAppearance = appearance
-    navigationBar.tintColor = Ink.onSurface
+    navigationBar.tintColor = Ink.primary
   }
 
   static var style: UIUserInterfaceStyle {
@@ -52,7 +52,7 @@ final class MaterialNavigation: UINavigationController, UINavigationControllerDe
       if #available(iOS 26.0, *) {
         vc.navigationItem.rightBarButtonItems?.forEach {
           $0.style = .plain
-          $0.tintColor = Ink.onSurface
+          $0.tintColor = Ink.primary
           $0.hidesSharedBackground = true
         }
         vc.navigationItem.leftBarButtonItems?.forEach { $0.hidesSharedBackground = true }
@@ -82,7 +82,9 @@ enum UI {
     var background = UIBackgroundConfiguration.clear()
     background.backgroundColor = Ink.surfaceBright
     background.backgroundInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
-    background.cornerRadius = 16
+    background.cornerRadius = 19
+    background.strokeColor = Ink.outlineVariant.withAlphaComponent(0.38)
+    background.strokeWidth = 0.6
     return background
   }
 
@@ -111,7 +113,7 @@ enum UI {
   static func icon(_ name: String, _ size: CGFloat = 19) -> UIImage? {
     UIImage(
       systemName: name,
-      withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .regular))
+      withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .medium))
   }
 
   static func logo(_ name: String, size: CGFloat) -> UIImage? {
@@ -152,8 +154,8 @@ enum UI {
     c.contentInsets = .init(top: 8, leading: 12, bottom: 8, trailing: 12)
     c.baseForegroundColor = selected ? Ink.onPrimaryContainer : Ink.onSurfaceVariant
     c.background.backgroundColor = selected ? Ink.primaryContainer : Ink.surfaceBright
-    c.background.cornerRadius = 10
-    c.background.strokeWidth = selected ? 0 : 0.7
+    c.background.cornerRadius = 15
+    c.background.strokeWidth = selected ? 0 : 0.6
     c.background.strokeColor = Ink.outlineVariant
     c.titleTextAttributesTransformer = .init { attrs in
       var copy = attrs
@@ -196,15 +198,16 @@ enum UI {
     field.returnKeyType = .search
     field.backgroundColor = Ink.surfaceBright
     field.textColor = Ink.onSurface
-    field.layer.cornerRadius = 12
-    field.layer.borderWidth = 0.8
-    field.layer.borderColor = Ink.outline.cgColor
+    field.layer.cornerCurve = .continuous
+    field.layer.cornerRadius = 16
+    field.tintColor = Ink.primary
+    field.leftView?.tintColor = Ink.onSurfaceVariant
     field.clipsToBounds = true
     field.font = .systemFont(ofSize: 16)
     field.addTarget(target, action: action, for: .editingChanged)
     field.addAction(
       UIAction { [weak field] _ in field?.resignFirstResponder() }, for: .editingDidEndOnExit)
-    field.snp.makeConstraints { $0.height.equalTo(52) }
+    field.snp.makeConstraints { $0.height.equalTo(48).priority(999) }
     return field
   }
 
@@ -218,14 +221,17 @@ enum UI {
     config.subtitle = detail
     config.titleAlignment = .leading
     config.titlePadding = 4
-    config.image = icon(symbol, 19)
-    config.imagePadding = 16
+    config.image = icon(symbol, 18)
+    config.imageColorTransformer = UIConfigurationColorTransformer { _ in Ink.primary }
+    config.imagePadding = 19
     config.contentInsets = .init(top: 14, leading: 16, bottom: 14, trailing: 12)
     config.background.backgroundColor = Ink.surfaceBright
-    config.background.cornerRadius = 12
+    config.background.cornerRadius = 17
+    config.background.strokeColor = Ink.outlineVariant.withAlphaComponent(0.33)
+    config.background.strokeWidth = 0.6
     config.titleTextAttributesTransformer = .init { incoming in
       var a = incoming
-      a.font = .systemFont(ofSize: 16)
+      a.font = .systemFont(ofSize: 16, weight: .medium)
       return a
     }
     config.subtitleTextAttributesTransformer = .init { incoming in
@@ -239,7 +245,7 @@ enum UI {
     button.contentHorizontalAlignment = .leading
     button.titleLabel?.numberOfLines = 0
     button.subtitleLabel?.numberOfLines = 0
-    button.snp.makeConstraints { $0.height.greaterThanOrEqualTo(detail == nil ? 52 : 70) }
+    button.snp.makeConstraints { $0.height.greaterThanOrEqualTo(detail == nil ? 54 : 70).priority(999) }
     return button
   }
 }
@@ -315,7 +321,7 @@ extension UIViewController {
 @MainActor
 class MaterialPage: UIViewController {
   let scroll = UIScrollView()
-  let column = UI.stack(spacing: 5)
+  let column = UI.stack(spacing: 8)
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = Ink.surfaceContainer
@@ -334,12 +340,12 @@ class MaterialPage: UIViewController {
 
   func add(_ view: UIView) { column.addArrangedSubview(view) }
   func section(_ text: String) {
-    let label = UI.label(text, 14, .medium, color: Ink.primary)
+    let label = UI.label(text, 17, .semibold)
     let container = UIView()
     container.addSubview(label)
     label.snp.makeConstraints {
-      $0.leading.trailing.equalToSuperview().inset(12)
-      $0.top.equalToSuperview().inset(18)
+      $0.leading.trailing.equalToSuperview().inset(4)
+      $0.top.equalToSuperview().inset(14)
       $0.bottom.equalToSuperview().inset(6)
     }
     add(container)

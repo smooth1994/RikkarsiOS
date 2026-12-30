@@ -1,10 +1,10 @@
 import UIKit
 import SnapKit
 
-// Material color roles from the seven Android ui/theme/presets, in PresetThemes order.
+// Keep the original seven preset indices stable across upgrades.
 @MainActor
 enum Ink {
-    static let names = ["樱花粉", "海湾蓝", "原野绿", "秋黄", "中性黑", "极简白", "Claude"]
+    static let names = ["樱花粉", "海湾蓝", "原野绿", "秋黄", "中性黑", "极简白", "Claude", "晴空蓝"]
     private static let colors: [[[Int]]] = [
         // Sakura
         [[0x8E4955, 0xFFB2BC], [0xFFFFFF, 0x561D28], [0xFFD9DD, 0x72333E], [0x72333E, 0xFFD9DD], [0xFFF8F7, 0x1A1112], [0x22191A, 0xF0DEDF], [0x524345, 0xD7C1C3], [0xFFF0F1, 0x22191A], [0xFBEAEB, 0x261D1E], [0xF6E4E5, 0x312828], [0xF0DEDF, 0x3D3233], [0x847374, 0x9F8C8E], [0xD7C1C3, 0x524345], [0xFFF8F7, 0x413738], [0xFFDAD6, 0x93000A], [0x93000A, 0xFFDAD6]],
@@ -20,13 +20,19 @@ enum Ink {
         [[0x2563EB, 0x8CB0FF], [0xFFFFFF, 0x082C6E], [0xE7F0FE, 0x1D3E7F], [0x1B4ACB, 0xD9E4FF], [0xFFFFFF, 0x0F1012], [0x16181D, 0xE6E7EA], [0x6A6E75, 0xA0A4AB], [0xFAFAFB, 0x151619], [0xF6F7F8, 0x1A1B1E], [0xF1F2F4, 0x222327], [0xEAEBEE, 0x2A2C30], [0xC7CACF, 0x4C4F55], [0xE8E9EC, 0x2E3035], [0xFFFFFF, 0x35373C], [0xFDE7E5, 0x93000A], [0xA31710, 0xFFDAD6]],
         // Claude
         [[0xC96442, 0xE4906E], [0xFFFFFF, 0x4A1B0B], [0xF7E3D9, 0x7A3620], [0x8A3E23, 0xFFDBCE], [0xFAF9F5, 0x1F1E1D], [0x262624, 0xEDEAE3], [0x6F675C, 0xCBC5B8], [0xF7F5EF, 0x262624], [0xF2F0E8, 0x2B2A27], [0xEDEAE0, 0x343230], [0xE7E3D8, 0x3E3C37], [0xBDB7A9, 0x5A564C], [0xE5E1D6, 0x3A372F], [0xFFFFFF, 0x44423E], [0xF8E1DC, 0x82271A], [0x7E2418, 0xFFDAD3]],
+        // Sky
+        [[0x465ADF, 0xABBBFF], [0xFFFFFF, 0x182669], [0xE5EBFF, 0x2D3971], [0x3448BC, 0xDCE4FF], [0xF5F7FC, 0x101423], [0x19223C, 0xEDF0FF], [0x59657E, 0xB1BCD7], [0xF1F4FC, 0x171D30], [0xF5F7FC, 0x101423], [0xE8EDFA, 0x28314C], [0xDCE4F5, 0x35405B], [0x717E97, 0x95A1BF], [0xD9E0F0, 0x394463], [0xFFFFFF, 0x1D2439], [0xFFE6EB, 0x622E42], [0xAE2046, 0xFFD9E2]],
     ]
     static var theme: Int {
-        get { min(names.count-1, max(0, UserDefaults.standard.integer(forKey: "appearance.theme"))) }
+        get {
+            let value = UserDefaults.standard.object(forKey: "appearance.theme") as? Int
+            return value.flatMap { names.indices.contains($0) ? $0 : nil } ?? names.count - 1
+        }
         set { UserDefaults.standard.set(newValue, forKey: "appearance.theme") }
     }
-    private static func color(_ role: Int) -> UIColor {
-        let pair = colors[theme][role]
+    static func swatch(_ index: Int) -> UIColor { color(0, preset: index) }
+    private static func color(_ role: Int, preset: Int? = nil) -> UIColor {
+        let pair = colors[preset ?? theme][role]
         return UIColor { traits in
             let n = pair[traits.userInterfaceStyle == .dark ? 1 : 0]
             return UIColor(red: CGFloat(n >> 16) / 255, green: CGFloat(n >> 8 & 255) / 255, blue: CGFloat(n & 255) / 255, alpha: 1)
