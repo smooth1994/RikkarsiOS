@@ -138,7 +138,13 @@ extension ChatViewController {
     modelButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     modelButton.snp.makeConstraints { $0.width.lessThanOrEqualTo(210) }
     searchButton = UI.button("globe", "联网搜索", id: "chat.search", side: 40, size: 18) { [weak self] in
-      self?.toggleWebSearch()
+      guard let self else { return }
+      if self.provider.isImageModel {
+        self.presentImageOptions(self.provider) { [weak self] in
+          self?.imageRequestID = UUID().uuidString
+          self?.refreshHeader()
+        }
+      } else { self.toggleWebSearch() }
     }
     reasoningButton = UI.button("brain", "推理强度", id: "chat.reasoning", side: 36) { [weak self] in
       self?.pickReasoning()
@@ -216,11 +222,21 @@ extension ChatViewController {
     modelButton.configuration?.title = model
     modelButton.configuration?.image = provider.id.isEmpty ? UI.icon("cube", 15) : UI.logo(provider.model, size: 17)
     modelButton.accessibilityValue = provider.id.isEmpty ? nil : "\(model) · \(provider.name)"
-    let search = useWebSearch
+    let image = provider.isImageModel
+    let options = ImageOptions.current(provider)
+    inputPlaceholder.text = image ? "描述你想生成的图片…" : "有什么想问的？"
+    if image {
+      let size = options.customSize.isEmpty ? options.ratio : options.customSize
+      subtitleLabel.text = "图像生成 · " + size + " · " + String(options.count) + " 张"
+    }
+    searchButton.setImage(UI.icon(image ? "slider.horizontal.3" : "globe", 18), for: .normal)
+    searchButton.accessibilityIdentifier = image ? "chat.imageOptions" : "chat.search"
+    searchButton.accessibilityLabel = image ? "生成设置" : "联网搜索"
+    let search = !image && useWebSearch
     searchButton.tintColor = search ? Ink.primary : Ink.onSurface
     searchButton.backgroundColor = search ? Ink.primaryContainer : .clear
     searchButton.layer.cornerRadius = 20
-    searchButton.accessibilityValue = search ? "已启用" : "已关闭"
+    searchButton.accessibilityValue = image ? subtitleLabel.text : (search ? "已启用" : "已关闭")
     updateToolVisibility(reasoning: capabilities.reasoning)
     reasoningButton.tintColor =
       UserDefaults.standard.string(forKey: "reasoning." + provider.id) == nil
@@ -299,6 +315,14 @@ extension ChatViewController {
   // Reserve one contextual slot next to web search. The + sheet also exposes the
   // shortcuts so a long model name never pushes a control off a narrow screen.
   private func updateToolVisibility(reasoning: Bool) {
+    if provider.isImageModel {
+      reasoningButton.isHidden = true
+      draftButton.isHidden = true
+      quickButton.isHidden = true
+      searchButton.isEnabled = !busy
+      return
+    }
+    searchButton.isEnabled = true
     let drafting = draftTask != nil
     let occupied = !queueButton.isHidden
     reasoningButton.isHidden = !reasoning || occupied || drafting
@@ -345,7 +369,7 @@ extension ChatViewController {
     }
   }
 
-  private func newConversationTapped() {
+  func newConversationTapped() {
     guard !isPersisted, !busy, !inputViewBox.text.isEmpty else {
       startNew()
       return
@@ -417,6 +441,7 @@ extension ChatViewController {
       do {
         ChatPreferences.rememberModel(selected)
         self.provider = selected
+        self.imageRequestID = UUID().uuidString
         self.conversation.providerID = selected.id
         self.conversation.selectedModel = selected.model
         if self.isPersisted { try AppDatabase.shared.save(self.conversation) }

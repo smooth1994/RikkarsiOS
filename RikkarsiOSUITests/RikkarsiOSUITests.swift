@@ -160,8 +160,7 @@ final class RikkarsiOSUITests: XCTestCase {
     @MainActor
     func testAssistantDetailsAndTools() {
         let app = launch()
-        app.buttons["chat.drawer"].tap()
-        app.buttons["drawer.assistants"].tap()
+        app.tabBars.buttons["tab.assistants"].tap()
         let card = app.cells["assistantCard.default-assistant"]
         XCTAssertTrue(card.waitForExistence(timeout:4))
         card.tap()
@@ -175,8 +174,7 @@ final class RikkarsiOSUITests: XCTestCase {
     @MainActor
     func testAssistantPromptTemplateAndSettings() {
         let app = launch()
-        app.buttons["chat.drawer"].tap()
-        app.buttons["drawer.assistants"].tap()
+        app.tabBars.buttons["tab.assistants"].tap()
         app.cells["assistantCard.default-assistant"].tap()
         app.buttons["assistant.提示词"].tap()
         let template = app.textViews["assistant.messageTemplate"]
@@ -289,7 +287,7 @@ final class RikkarsiOSUITests: XCTestCase {
         app.buttons["studio.tab.1"].tap()
         XCTAssertTrue(app.navigationBars["相册"].waitForExistence(timeout:3))
         app.buttons["studio.tab.2"].tap()
-        XCTAssertTrue(app.navigationBars["空间"].waitForExistence(timeout:3))
+        XCTAssertTrue(app.navigationBars["收藏"].waitForExistence(timeout:3))
     }
 
     @MainActor
@@ -511,5 +509,111 @@ extension RikkarsiOSUITests {
         start.tap()
         XCTAssertTrue(app.textViews["chat.composer"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH '文字编辑'")).firstMatch.exists)
+    }
+}
+
+extension RikkarsiOSUITests {
+    @MainActor func testImageChatAndAlbum() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--image-model"]
+        app.launch()
+        XCTAssertTrue(app.buttons["chat.imageOptions"].waitForExistence(timeout: 6))
+        capture(app, "Image chat")
+        app.buttons["chat.imageOptions"].tap()
+        app.buttons["settings.ratio.9:16"].tap()
+        app.buttons["studio.settings.done"].tap()
+        XCTAssertTrue(app.staticTexts["图像生成 · 9:16 · 1 张"].waitForExistence(timeout: 4))
+        app.buttons["studio.idea.1"].tap()
+        app.buttons["chat.send"].tap()
+        let album = app.buttons["message.album"].firstMatch
+        XCTAssertTrue(album.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tabBars.buttons["对话"].exists)
+        capture(app, "Image result")
+        app.buttons["message.image.0"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["查看原图"].waitForExistence(timeout: 4))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        album.tap()
+        XCTAssertTrue(app.navigationBars["相册"].waitForExistence(timeout: 4))
+        let result = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'studio.result.'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 4))
+        result.tap()
+        app.buttons["用作参考图"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["移除参考图 1"].waitForExistence(timeout: 4))
+        capture(app, "Image reference")
+    }
+
+    @MainActor func testCreationFromDraft() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--image-model"]
+        app.launch()
+        let draft = app.textViews["chat.composer"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 6))
+        draft.tap()
+        draft.typeText("a blue lake")
+        app.buttons["chat.attach"].tap()
+        app.buttons["图像创作"].firstMatch.tap()
+        let prompt = app.textViews["studio.prompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertEqual(prompt.value as? String, "a blue lake")
+        app.buttons["studio.ratio.1:1"].tap()
+        capture(app, "Studio ready")
+        app.buttons["studio.send"].tap()
+        let result = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'studio.result.'")).firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 6))
+        result.tap()
+        app.buttons["添加到对话"].firstMatch.tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        XCTAssertEqual(draft.value as? String, "a blue lake")
+        XCTAssertTrue(app.buttons["图片 1"].exists)
+    }
+
+    @MainActor func testRecentDrawer() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--sample-thread", "--library"]
+        app.launch()
+        app.buttons["chat.drawer"].tap()
+        XCTAssertTrue(app.cells["drawer.thread.sample-thread"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["drawer.assistants"].exists)
+        capture(app, "Recent conversations")
+        app.buttons["drawer.filter"].firstMatch.tap()
+        app.buttons["仅看草稿"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["drawer.filter"].firstMatch.waitForExistence(timeout: 4))
+        app.buttons["drawer.filter"].firstMatch.tap()
+        app.buttons["全部会话"].firstMatch.tap()
+        app.cells["drawer.thread.sample-second"].tap()
+        XCTAssertTrue(app.staticTexts["京都旅行"].waitForExistence(timeout: 5))
+        app.buttons["chat.drawer"].tap()
+        app.buttons["drawer.new"].tap()
+        XCTAssertTrue(app.staticTexts["新聊天"].waitForExistence(timeout: 5))
+    }
+}
+
+extension RikkarsiOSUITests {
+    @MainActor func testShenwenSetupAndImageSelection() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--unconfigured"]
+        app.launch()
+        app.buttons["chat.drawer"].tap()
+        app.buttons["drawer.studio"].tap()
+        app.buttons["studio.setup"].tap()
+        app.buttons["studio.providers"].tap()
+        app.navigationBars.buttons["providers.add"].tap()
+        app.buttons["provider.preset"].tap()
+        app.buttons["神稳 AI"].firstMatch.tap()
+        XCTAssertEqual(app.textFields["provider.url"].value as? String, "https://api.shenwenai.com/v1")
+        let model = app.textFields["provider.model"]
+        model.tap()
+        model.typeText("grok-imagine-image")
+        app.navigationBars.buttons["保存"].tap()
+        XCTAssertTrue(app.navigationBars["提供商"].waitForExistence(timeout: 6))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let option = app.buttons["studio.model.grok-imagine-image"]
+        XCTAssertTrue(option.waitForExistence(timeout: 6))
+        capture(app, "Image services")
+        option.tap()
+        XCTAssertTrue(app.buttons["studio.ratio.9:16"].waitForExistence(timeout: 4))
+        app.buttons["studio.ratio.9:16"].tap()
+        XCTAssertTrue(app.buttons["studio.ratio.9:16"].isSelected)
+        capture(app, "Grok image studio")
     }
 }

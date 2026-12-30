@@ -59,7 +59,7 @@ final class RikkarsiOSTests: XCTestCase {
     }
 
     @MainActor func testPresetRequests() throws {
-        XCTAssertEqual(Set(ProviderPreset.options.map(\.root)).count, 9)
+        XCTAssertEqual(Set(ProviderPreset.options.map(\.root)).count, 10)
         for preset in ProviderPreset.options {
             let request = try ProviderCheck.request(api: preset.api, root: preset.root, key: "", headers: ["X-Project": "demo"], model: "example", extra: ["custom": 7])
             XCTAssertEqual(request.url?.scheme, "https")
@@ -1207,5 +1207,111 @@ extension RikkarsiOSTests {
         XCTAssertEqual(index.visible(prioritizePins: false).map(\.id), ["a","c","b"])
         XCTAssertEqual(index.visible(folder: "travel", draftsOnly: true).map(\.id), ["a"])
         XCTAssertEqual(index.visible(archived: true, draftsOnly: true).map(\.id), ["d"])
+    }
+}
+
+extension RikkarsiOSTests {
+    @MainActor func testShenwenImageRoutes() throws {
+        for base in ["https://api.shenwenai.com", "https://api.shenwenai.com/v1/", "https://api.shenwenai.com/v1/images/generations"] {
+            for id in ["grok-imagine-image", "grok-imagine-image-quality"] {
+                let p = ProviderRecord(id: "images", name: "Grok 生图", baseURL: base, model: id, createdAt: 0)
+                XCTAssertTrue(p.isImageModel)
+                let request = try ImageService.request(provider: p, prompt: "lake", options: ImageOptions(ratio: "9:16"),
+                    key: "fixture", headers: ["X-Project": "demo"], extra: ["n": 12, "stream": true, "messages": ["private"], "tools": ["a"]], requestID: "test-retry")
+                XCTAssertEqual(request.url?.absoluteString, "https://api.shenwenai.com/v1/images/generations")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Idempotency-Key"), "test-retry")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Project"), "demo")
+                let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? JSONObject)
+                XCTAssertEqual(json["model"] as? String, id)
+                XCTAssertEqual(json["n"] as? Int, 1)
+                XCTAssertEqual(json["aspect_ratio"] as? String, "9:16")
+                XCTAssertEqual(json["response_format"] as? String, "b64_json")
+                XCTAssertEqual(json["prompt"] as? String, "lake")
+                XCTAssertNil(json["messages"])
+                XCTAssertNil(json["tools"])
+                XCTAssertNil(json["stream"])
+                XCTAssertNil(json["size"])
+            }
+        }
+        XCTAssertEqual(try ProviderProtocol.openAI.endpoint("https://api.shenwenai.com").path, "/v1/models")
+        XCTAssertEqual(try ProviderProtocol.openAI.endpoint("https://other.invalid").path, "/models")
+    }
+
+    @MainActor func testImageModelsAndEdits() throws {
+        var p = ProviderRecord(id: "images", name: "Test", baseURL: "https://example.invalid/v1", model: "gpt-image-2", createdAt: 0)
+        let edits = try ImageService.request(provider: p, prompt: "blue", options: ImageOptions(ratio: "3:2", count: 2),
+            references: [Data([1]), Data([2])], key: nil)
+        XCTAssertEqual(edits.url?.path, "/v1/images/edits")
+        XCTAssertTrue(edits.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data") == true)
+        let multipart = String(decoding: try XCTUnwrap(edits.httpBody), as: UTF8.self)
+        XCTAssertEqual(multipart.components(separatedBy: "name=\"image[]\"").count, 3)
+        XCTAssertTrue(multipart.contains("1536x1024"))
+        XCTAssertThrowsError(try ImageService.request(provider: p, prompt: "", options: .init(), key: nil))
+        XCTAssertThrowsError(try ImageService.request(provider: p, prompt: "test", options: .init(count: 5), key: nil))
+        for model in ["gpt-4o","grok-4.7","grok-imagine-video","gemini-2.5-flash","image-description"] {
+            p.model = model
+            XCTAssertFalse(p.isImageModel)
+        }
+        p.apiType = "google"
+        p.model = "gemini-2.5-flash-image"
+        XCTAssertTrue(p.isImageModel)
+        let gemini = try ImageService.request(provider: p, prompt: "green", options: .init(ratio: "9:16"), references: [Data([1])], key: "fixture")
+        XCTAssertTrue(gemini.url!.path.hasSuffix("models/gemini-2.5-flash-image:generateContent"))
+        XCTAssertEqual(gemini.value(forHTTPHeaderField: "x-goog-api-key"), "fixture")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(gemini.httpBody)) as? JSONObject)
+        let config = try XCTUnwrap(body["generationConfig"] as? JSONObject)
+        XCTAssertEqual(config["responseModalities"] as? [String], ["TEXT", "IMAGE"])
+        XCTAssertEqual((config["imageConfig"] as? JSONObject)?["aspectRatio"] as? String, "9:16")
+        p.apiType = "openAI"
+        p.baseURL = "https://openrouter.ai/api/v1"
+        p.model = "google/gemini-2.5-flash-image"
+        let router = try ImageService.request(provider: p, prompt: "sky", options: .init(), key: nil)
+        XCTAssertEqual(router.url?.path, "/api/v1/chat/completions")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(router.httpBody)) as? JSONObject)
+        XCTAssertEqual(json["modalities"] as? [String], ["image","text"])
+        XCTAssertEqual(json["stream"] as? Bool, false)
+    }
+
+    func testImageResponseFormatsAndDenial() throws {
+        let json = #"{"data":[{"b64_json":"a"},{"url":"https://example.invalid/test.png"}],"candidates":[{"content":{"parts":[{"inlineData":{"data":"ignore"},"thought":true},{"inline_data":{"data":"b"}}]}}],"choices":[{"message":{"images":[{"image_url":{"url":"data:image/png;base64,abc"}}]}}]}"#
+        XCTAssertEqual(try ImageService.sources(Data(json.utf8), status: 200), ["a", "https://example.invalid/test.png", "b", "data:image/png;base64,abc"])
+        XCTAssertThrowsError(try ImageService.sources(Data("{}".utf8), status: 200))
+        let denied = #"{"error":{"code":"API_KEY_CAPABILITY_NOT_ENABLED","message":"private detail"}}"#
+        XCTAssertThrowsError(try ImageService.sources(Data(denied.utf8), status: 403)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("生图专用 Key"))
+            XCTAssertFalse(error.localizedDescription.contains("private detail"))
+        }
+    }
+
+    @MainActor func testDrawerRecentsUseActivityAndExcludeArchive() {
+        let now = Date(timeIntervalSince1970: 1798617600)
+        let calendar = Calendar(identifier: .gregorian)
+        let dates = [0,1,4,12,15,20]
+        let items = dates.map { ConversationRecord(id: String($0), title: "test", providerID: "", createdAt: now.timeIntervalSince1970 - Double($0 * 86400)) }
+        var index = ConversationIndex(threads: items)
+        index.pinned = ["15"]
+        index.archived = ["20"]
+        index.drafts = ["1","20"]
+        index.folders = ["4":"work","1":"work"]
+        XCTAssertEqual(index.recents(now: now, calendar: calendar).map(\.title), ["置顶","今天","昨天","最近 7 天","更早"])
+        XCTAssertEqual(index.recents(folder: "work", draftsOnly: true).flatMap(\.rows).map(\.id), ["1"])
+        index.activity["4"] = now.timeIntervalSince1970 + 1
+        XCTAssertEqual(index.recents(now: now, calendar: calendar)[1].rows.map(\.id), ["4","0"])
+    }
+}
+
+extension RikkarsiOSTests {
+    @MainActor func testStudioPreservesChatImagesAcrossOpenScreens() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var studio = try StudioLibrary(root: root)
+        var chat = try StudioLibrary(root: root)
+        _ = try studio.add(Data([1]), prompt: "studio", model: "A")
+        _ = try chat.add(Data([2]), prompt: "chat", model: "B")
+        try studio.update(try XCTUnwrap(studio.entries.first)) { $0.favorite = true }
+        let saved = try StudioLibrary(root: root)
+        XCTAssertEqual(Set(saved.entries.map(\.prompt)), Set(["studio", "chat"]))
+        XCTAssertEqual(saved.entries.first { $0.favorite }?.prompt, "studio")
     }
 }

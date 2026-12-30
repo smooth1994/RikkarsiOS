@@ -10,6 +10,7 @@ struct ProviderPreset {
 
   static let options: [Self] = [
     .init(name: "OpenAI", root: "https://api.openai.com/v1", api: .openAI),
+    .init(name: "神稳 AI", root: "https://api.shenwenai.com/v1", api: .openAI),
     .init(name: "Claude", root: "https://api.anthropic.com/v1", api: .claude),
     .init(name: "Google Gemini", root: "https://generativelanguage.googleapis.com/v1beta", api: .google),
     .init(name: "DeepSeek", root: "https://api.deepseek.com", api: .openAI),
@@ -21,7 +22,7 @@ struct ProviderPreset {
   ]
 }
 
-struct ProviderFormError: LocalizedError {
+nonisolated struct ProviderFormError: LocalizedError {
   let message: String
   init(_ message: String) { self.message = message }
   var errorDescription: String? { message }
@@ -104,8 +105,11 @@ nonisolated enum ProviderProtocol: String, CaseIterable {
     guard var parts = URLComponents(string: base), parts.host != nil,
       ["https", "http"].contains(parts.scheme?.lowercased() ?? "")
     else { throw OpenAICompatibleClient.ClientError.invalidURL }
-    let root = parts.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    var root = parts.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     var path = "models"
+    if self == .openAI, root.isEmpty, parts.host?.lowercased() == "api.shenwenai.com" {
+      root = "v1"
+    }
     if let model {
       switch self {
       case .openAI: path = "chat/completions"

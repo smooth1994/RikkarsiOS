@@ -1,0 +1,205 @@
+import SnapKit
+import UIKit
+
+enum StudioModels {
+  static var available: [ProviderRecord] {
+    ((try? ChatPreferences.providers()) ?? []).filter { $0.api != .claude }
+  }
+
+  static var selected: ProviderRecord? {
+    let saved = ChatPreferences.strings("images.model")
+    if saved.count == 2 {
+      guard var p = available.first(where: { $0.id == saved[0] }) else { return nil }
+      p.model = saved[1]
+      return p
+    }
+    // Never silently switch to another provider if the previous one was disabled.
+    return available.first { $0.isImageModel }
+  }
+
+  static func select(_ item: ProviderRecord) {
+    ChatPreferences.defaults.set([item.id, item.model], forKey: "images.model")
+  }
+}
+
+final class ImageModelPage: MaterialPage {
+  var current: ProviderRecord?
+  var onSelect: ((ProviderRecord) -> Void)?
+
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    title = "图像模型"
+    clear()
+    let services = StudioModels.available
+    let help = UI.label(
+      "选择已启用的服务，也可以手动填写图像模型 ID。生成时只会发送图片描述和参考图。", 14, color: Ink.onSurfaceVariant, lines: 0)
+    add(help)
+    let chosen = current ?? StudioModels.selected
+    for p in services {
+      section(p.name)
+      let ids = ChatPreferences.models(p)
+      var candidates = ids.filter { id in
+        var option = p
+        option.model = id
+        return option.isImageModel
+      }
+      if let chosen, chosen.id == p.id, !candidates.contains(chosen.model) {
+        candidates.insert(chosen.model, at: 0)
+      }
+      var rows: [UIView] = candidates.map { id in
+        var option = p
+        option.model = id
+        let selected = chosen?.id == p.id && chosen?.model == id
+        return UI.row(
+          "photo", id, tint: Ink.primary, id: "studio.model." + id,
+          arrow: selected ? "checkmark" : "chevron.right"
+        ) {
+          [weak self] in self?.select(option)
+        }
+      }
+      rows.append(
+        UI.row("plus", "手动填写模型 ID", tint: Ink.primary, id: "studio.custom." + p.id) { [weak self] in
+          let example =
+            p.api == .google
+            ? "gemini-2.5-flash-image" : p.isShenwen ? "grok-imagine-image" : "gpt-image-1"
+          self?.ask("图像模型 ID", hint: example) { [weak self] name in
+            let id = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else { return }
+            var option = p
+            option.model = id
+            self?.select(option)
+          }
+        })
+      add(UI.group(rows))
+    }
+    section("接入图像 API")
+    add(
+      UI.group([
+        UI.row(
+          "server.rack", "配置提供商", detail: "添加服务、填写密钥或获取模型列表", tint: Ink.primary,
+          id: "studio.providers"
+        ) {
+          [weak self] in self?.push(ProviderSettingsViewController())
+        }
+      ]))
+    add(
+      UI.label(
+        "支持 OpenAI Images、Grok Imagine、Google Gemini 和 OpenRouter 图像模型。使用神稳 AI 时，请选择专用生图 Key 对应的模型。",
+        14, color: Ink.onSurfaceVariant, lines: 0))
+  }
+
+  private func select(_ option: ProviderRecord) {
+    StudioModels.select(option)
+    onSelect?(option)
+    navigationController?.popViewController(animated: true)
+  }
+}
+
+extension UIViewController {
+  func presentImageOptions(_ model: ProviderRecord, changed: @escaping () -> Void) {
+    let sheet = ImageSettingsSheet(model: model, changed: changed)
+    sheet.sheetPresentationController?.detents = [.medium(), .large()]
+    sheet.sheetPresentationController?.prefersGrabberVisible = true
+    sheet.sheetPresentationController?.preferredCornerRadius = 28
+    present(sheet, animated: true)
+  }
+}
+
+private final class ImageSettingsSheet: MaterialPage {
+  private let model: ProviderRecord
+  private let changed: () -> Void
+  private var options: ImageOptions
+  init(model: ProviderRecord, changed: @escaping () -> Void) {
+    self.model = model
+    self.changed = changed
+    options = .current(model)
+    super.init(nibName: nil, bundle: nil)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.tintColor = Ink.primary
+    reload()
+  }
+
+  private func reload() {
+    clear()
+    let done = UI.button("checkmark", "完成", id: "studio.settings.done") { [weak self] in
+      guard let self else { return }
+      self.options.save(for: self.model)
+      self.changed()
+      self.dismiss(animated: true)
+    }
+    done.backgroundColor = Ink.primary
+    done.tintColor = Ink.onPrimary
+    done.layer.cornerRadius = 22
+    let reset = UI.pill("重置") { [weak self] in
+      self?.options = ImageOptions()
+      self?.reload()
+    }
+    add(UI.stack([UI.label("生成设置", 21, .bold), UIView(), reset, done], axis: .horizontal))
+    section("画幅")
+    let choices = UI.stack(axis: .horizontal)
+    for ratio in ImageOptions.ratios(model) {
+      let button = UI.pill(ratio, selected: options.customSize.isEmpty && options.ratio == ratio) {
+        [weak self] in
+        self?.options.customSize = ""
+        self?.options.ratio = ratio
+        self?.reload()
+      }
+      button.accessibilityIdentifier = "settings.ratio." + ratio
+      choices.addArrangedSubview(button)
+    }
+    add(UI.horizontalScroll(choices, height: 44))
+    if model.imageAPI == .images {
+      add(
+        UI.row("aspectratio", "自定义尺寸", detail: options.size, tint: Ink.primary) { [weak self] in
+          self?.ask("尺寸", value: self?.options.size ?? "", hint: "1024x1024") { value in
+            let size = value.lowercased().replacingOccurrences(of: "×", with: "x")
+            guard
+              size == "auto"
+                || size.range(of: #"\A[1-9]\d{1,3}x[1-9]\d{1,3}\z"#, options: .regularExpression)
+                  != nil
+            else {
+              self?.notice("请填写如 1024x1024 的尺寸")
+              return
+            }
+            self?.options.customSize = size
+            self?.reload()
+          }
+        })
+    }
+    if model.imageAPI == .images || model.imageAPI == .grok {
+      section("张数")
+      let count = UISegmentedControl(items: ["1", "2", "3", "4"])
+      UI.styleSegments(count)
+      count.selectedSegmentIndex = options.count - 1
+      count.addAction(
+        UIAction { [weak self, weak count] _ in
+          self?.options.count = (count?.selectedSegmentIndex ?? 0) + 1
+        }, for: .valueChanged)
+      add(count)
+    }
+    if model.imageAPI == .images {
+      section("高级设置")
+      func field(_ label: String, _ key: WritableKeyPath<ImageOptions, String>, _ hint: String)
+        -> UIButton
+      {
+        let value = options[keyPath: key]
+        return UI.row(
+          "slider.horizontal.3", label, detail: value.isEmpty ? "跟随服务" : value, tint: Ink.primary
+        ) { [weak self] in
+          self?.ask(label, value: value, hint: hint) { text in
+            self?.options[keyPath: key] = text.trimmingCharacters(in: .whitespaces)
+            self?.reload()
+          }
+        }
+      }
+      add(UI.group([field("质量", \.quality, "如 high"), field("风格", \.style, "如 vivid")]))
+    }
+    add(
+      UI.label(
+        "设置仅用于 \(model.model)。生成图片可能按张计费，支持的参数以服务商为准。", 13, color: Ink.onSurfaceVariant, lines: 0))
+  }
+}

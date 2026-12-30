@@ -27,6 +27,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     var pendingImages: [Data] = []
     var pendingMedia: [InlineMedia] = []
     var isProcessingAttachments = false
+    var imageRequestID = UUID().uuidString
     var sendingTask: Task<Void, Never>?
     var compressionTask: Task<Void, Never>?
     var isCompressingContext = false
@@ -117,7 +118,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         self.assistant = assistant
         self.client = client ?? OpenAICompatibleClient()
         super.init(nibName: nil, bundle: nil)
-        title = conversation.title
+        navigationItem.title = conversation.title
         self.isPersisted = (try? AppDatabase.shared.conversations().contains { $0.id == conversation.id }) == true
         self.provider = resolved(provider)
     }

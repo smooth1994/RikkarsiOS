@@ -376,6 +376,12 @@ final class ModelSettingsPage: MaterialPage {
         }
       }
       add(row)
+      if purpose == nil {
+        let image = StudioModels.selected
+        add(UI.tile("photo", "图像模型", image.map { $0.name + "\n" + $0.model } ?? "选择图像服务", id: "modelSetting.image") {
+          [weak self] in self?.push(ImageModelPage())
+        })
+      }
       if purpose == .suggestions {
         let enabled = ChatPreferences.flag("chat.suggestions")
         add(

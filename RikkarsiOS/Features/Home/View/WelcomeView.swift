@@ -7,7 +7,7 @@ extension ChatViewController: WelcomeView {
     column.accessibilityIdentifier = "welcome"
     let compact = view.bounds.height < 750
     let hero = WelcomeMark(compact: compact)
-    let greeting = UI.label(state.greeting + "，今天想聊什么？", 24, .bold)
+    let greeting = UI.label(provider.isImageModel ? "想画点什么？" : state.greeting + "，今天想聊什么？", 24, .bold)
     greeting.adjustsFontSizeToFitWidth = true
     greeting.minimumScaleFactor = 0.78
     greeting.textAlignment = .center
@@ -15,6 +15,16 @@ extension ChatViewController: WelcomeView {
     column.addArrangedSubview(hero)
     column.addArrangedSubview(greeting)
     column.setCustomSpacing(compact ? 10 : 19, after: greeting)
+    if provider.isImageModel {
+      let explain = UI.label("只发送本次描述和参考图，生成可能按张计费", 13, color: Ink.onSurfaceVariant, lines: 0)
+      explain.textAlignment = .center
+      column.addArrangedSubview(explain)
+      column.addArrangedSubview(StudioIdeas.cards { [weak self] prompt in self?.inputViewBox.insertText(prompt) })
+      column.addArrangedSubview(UI.group([UI.row("photo.stack", "图像创作", detail: "调整画幅、查看相册与收藏", tint: Ink.primary) { [weak self] in self?.studio(copyDraft: true) }]))
+      messageStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+      messageStack.addArrangedSubview(column)
+      return
+    }
     if state.needsSetup {
       let setup = UI.row("plus", "连接模型", detail: "添加提供商，开始第一次对话", tint: Ink.primary,
                          id: "welcome.setup") { [weak self] in self?.push(ProviderSettingsViewController()) }

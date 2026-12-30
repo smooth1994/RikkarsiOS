@@ -24,6 +24,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         if !IQKeyboardManager.shared.disabledDistanceHandlingClasses.contains(where: { $0 == ChatViewController.self }) {
             IQKeyboardManager.shared.disabledDistanceHandlingClasses.append(ChatViewController.self)
         }
+        IQKeyboardManager.shared.disabledDistanceHandlingClasses.append(ImageGenerationViewController.self)
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-chat") {
             try? AppDatabase.shared.resetAndSeedForChatUITest()

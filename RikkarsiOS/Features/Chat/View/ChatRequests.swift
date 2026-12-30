@@ -67,6 +67,12 @@ extension ChatViewController {
         let item = queued ?? pendingTurn
         guard !item.empty, !isProcessingAttachments else { return }
         guard item.media.isEmpty || provider.api == .google || (provider.astraVideo && item.media.count == 1 && item.media[0].mime.hasPrefix("video/")) else { notice("请切换到支持该附件的模型或移除附件"); return }
+        if generate && provider.isImageModel {
+            guard item.media.isEmpty && item.documents.isEmpty && !item.content.isEmpty else {
+                notice("请输入图片描述，生图只支持文字和参考图。")
+                return
+            }
+        }
         let text = item.content
         let images = item.images
         var updatedConversation = conversation
@@ -91,7 +97,7 @@ extension ChatViewController {
                 queue.removeAll { $0.id == queued.id }
                 renderQueue()
             } else { clearInput() }
-            title = conversation.title
+            navigationItem.title = conversation.title
             refreshHeader()
         } catch {
             showError(error.localizedDescription)
@@ -105,11 +111,12 @@ extension ChatViewController {
 
     @objc func retryLastRequest() {
         guard lastRequestFailed, sendingTask == nil else { return }
-        startConversationRequest()
+        startConversationRequest(retry: true)
     }
 
-    func startConversationRequest(normalSend:Bool = false) {
+    func startConversationRequest(normalSend:Bool = false, retry: Bool = false) {
         guard !busy, requireProvider() else { return }
+        if !retry { imageRequestID = UUID().uuidString }
         suggestionTask?.cancel()
         suggestions = []
         lastRequestFailed = false
@@ -152,10 +159,16 @@ extension ChatViewController {
                     Task { @MainActor [weak self] in self?.nextQueuedTurn() }
                 } else if completed && self.voiceMode && !self.speechSynthesizer.isSpeaking {
                     self.resumeVoice()
-                } else if completed && self.queue.isEmpty && !self.voiceMode { self.requestSuggestions() }
+                } else if completed && self.queue.isEmpty && !self.voiceMode && !self.provider.isImageModel { self.requestSuggestions() }
             }
             var partialResponse = ""
             do {
+                if self.provider.isImageModel {
+                    try await self.generateImageReply()
+                    ReplyNotifications.postIfNeeded(for: self.conversation.id)
+                    completed = true
+                    return
+                }
                 let toolset = await AgentRuntime.buildToolset(assistantID: self.assistant?.id, conversationID: self.conversation.id, enableTools: ModelCapabilities.load(self.provider).tools)
                 var summary = self.waitingForRegeneration == nil ? try AppDatabase.shared.conversationSummary(id: self.conversation.id) : nil
                 if normalSend { summary = try await self.compressAutomatically(previous:summary,context:toolset.context) }
@@ -284,5 +297,35 @@ extension ChatViewController {
         } onCancel: {
             Task { @MainActor in box.resolve(false) }
         }
+    }
+}
+
+extension ChatViewController {
+    /// Only the current turn goes to the image provider, including on retry and regeneration.
+    private func generateImageReply() async throws {
+        let messages = try AppDatabase.shared.messages(for: conversation.id)
+        let end = waitingForRegeneration.flatMap { target in messages.firstIndex { $0.id == target.id } } ?? messages.count
+        guard let message = messages.prefix(end).last(where: { $0.role == "user" && infoByID[$0.id]?.hidden != true }) else {
+            throw ProviderFormError("请先输入图片描述。")
+        }
+        let payload = StoredChatPayload.decode(message.content)
+        guard (payload?.media ?? []).isEmpty else { throw ProviderFormError("图像模型只支持文字和参考图。") }
+        let text = payload?.text ?? message.content
+        let images = payload?.imageJPEGBase64.compactMap { Data(base64Encoded: $0) } ?? []
+        let options = ImageOptions.current(provider)
+        let generated = try await ImageService.generate(prompt: text, provider: provider, options: options,
+                                                        references: images, requestID: imageRequestID)
+        try Task.checkCancellation()
+        let previews = generated.compactMap { data -> String? in
+            guard let image = UIImage(data: data) else { return nil }
+            let thumb = image.preparingThumbnail(of: CGSize(width: 900, height: 900)) ?? image
+            return thumb.jpegData(compressionQuality: 0.86)?.base64EncodedString()
+        }
+        guard !previews.isEmpty else { throw ProviderFormError("无法读取生图结果。") }
+        var library = try StudioLibrary()
+        let files = try generated.map { try library.add($0, prompt: text, model: provider.model) }
+        let reply = StoredChatPayload(format: "rikkars-chat-v1", text: "已生成 \(previews.count) 张图片", imageJPEGBase64: previews, studioFiles: files)
+        let stored = String(decoding: try JSONEncoder().encode(reply), as: UTF8.self)
+        try saveReply(ChatCompletionResult(model: provider.model, text: stored, toolCalls: []))
     }
 }

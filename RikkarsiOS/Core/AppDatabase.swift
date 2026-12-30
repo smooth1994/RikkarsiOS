@@ -106,6 +106,10 @@ final class AppDatabase {
             model: "ui-test-model",
             createdAt: Date().timeIntervalSince1970
         ))
+        if ProcessInfo.processInfo.arguments.contains("--image-model") {
+            try save(ProviderRecord(id: "ui-test-provider", name: "Grok 生图", baseURL: "https://example.invalid/v1",
+                                    model: "grok-imagine-image", createdAt: Date().timeIntervalSince1970))
+        }
         if ProcessInfo.processInfo.arguments.contains("--compare") {
             UserDefaults.standard.set(["deepseek-chat", "gpt-4.1", "qwen-plus"], forKey: "models.ui-test-provider")
         }

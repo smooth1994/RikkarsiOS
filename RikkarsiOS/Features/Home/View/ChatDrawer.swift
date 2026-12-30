@@ -8,12 +8,14 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
   private let sheet = UIView()
   private let dim = UIButton()
   private let list = UITableView(frame: .zero, style: .plain)
-  private let folders = UI.stack(axis: .horizontal, spacing: 6)
-  private var threadRows: [ConversationRecord] = []
+  private var sections: [ConversationIndex.RecentSection] = []
+  private var draftsOnly = false
+  private let firstHeading = UI.label("", 13, .medium, color: Ink.onSurfaceVariant)
+  private let filter = UI.button("line.3.horizontal.decrease.circle", "筛选会话", id: "drawer.filter") {
+  }
   private var index = ConversationIndex()
   private var selectedFolder: String?
   private var selectedTag: String?
-  private let tagButton = UIButton(type: .system)
   private let db = AppDatabase.shared
   private var offset: CGFloat { right ? sheet.bounds.width : -sheet.bounds.width }
 
@@ -28,8 +30,9 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
     dim.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
     addSubview(dim)
     dim.snp.makeConstraints { $0.edges.equalToSuperview() }
-    sheet.backgroundColor = Ink.surfaceContainer
-    sheet.layer.cornerRadius = 24
+    sheet.backgroundColor = Ink.surfaceBright
+    sheet.layer.cornerCurve = .continuous
+    sheet.layer.cornerRadius = 28
     sheet.layer.maskedCorners =
       right
       ? [.layerMinXMinYCorner, .layerMinXMaxYCorner] : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
@@ -37,8 +40,8 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
     addSubview(sheet)
     sheet.snp.makeConstraints {
       $0.top.bottom.equalToSuperview()
-      $0.width.equalTo(345).priority(999)
-      $0.width.lessThanOrEqualToSuperview().offset(-26)
+      $0.width.equalTo(350).priority(999)
+      $0.width.lessThanOrEqualToSuperview().offset(-36)
       if right { $0.trailing.equalToSuperview() } else { $0.leading.equalToSuperview() }
     }
     let swipe = UISwipeGestureRecognizer(target: self, action: #selector(dismissDrawer))
@@ -81,141 +84,234 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
   }
 
   private func buildChats() {
-    let profile = UI.avatar(ChatPreferences.nickname, side: 44)
-    let hour = Calendar.current.component(.hour, from: Date())
-    let greeting = WelcomePresenter.greeting(hour: hour)
-    let nickname = UI.pill(ChatPreferences.nickname, symbol: "pencil") { [weak self] in
-      self?.close { chat in
-        chat.ask("编辑昵称", value: ChatPreferences.nickname) { name in
-          UserDefaults.standard.set(name, forKey: "profile.nickname")
-          chat.renderSavedMessages()
-          chat.openDrawer()
-        }
-      }
+    let brand = UI.label("RikkaRs", 23, .bold)
+    brand.accessibilityTraits = .header
+    let logo = UIImageView(image: UIImage(named: "LaunchRabbit"))
+    logo.contentMode = .scaleAspectFit
+    logo.snp.makeConstraints {
+      $0.width.equalTo(28)
+      $0.height.equalTo(36)
     }
-    nickname.configuration?.background.backgroundColor = .clear
-    nickname.configuration?.background.strokeWidth = 0
-    nickname.configuration?.imagePlacement = .trailing
-    nickname.configuration?.contentInsets = .zero
-    nickname.contentHorizontalAlignment = .leading
-    let bio = UI.stack([nickname, UI.label(greeting, 12, color: Ink.onSurfaceVariant)], spacing: 4)
-    let profileRow = UI.stack([profile, bio], axis: .horizontal, spacing: 16)
-    profileRow.isLayoutMarginsRelativeArrangement = true
-    profileRow.layoutMargins = .init(top: 8, left: 8, bottom: 8, right: 8)
-    let shortcuts = UI.stack(axis: .horizontal, spacing: 6)
-    shortcuts.distribution = .fillEqually
-    func shortcut(
-      _ symbol: String, _ name: String, _ id: String,
-      _ action: @escaping (ChatViewController) -> Void
-    ) {
-      let button = UI.pill(name, symbol: symbol) { [weak self] in self?.close(action) }
-      button.configuration?.contentInsets = .init(top: 11, leading: 1, bottom: 11, trailing: 1)
-      button.configuration?.titleTextAttributesTransformer = .init { attrs in
-        var a = attrs
-        a.font = .systemFont(ofSize: 12, weight: .medium)
-        return a
-      }
-      button.accessibilityIdentifier = id
-      shortcuts.addArrangedSubview(button)
+    let search = UI.button("magnifyingglass", "搜索聊天", id: "drawer.search") { [weak self] in
+      self?.close { $0.push(GlobalSearchViewController()) }
     }
-    shortcut("paintpalette", "创作", "drawer.studio") { $0.studio() }
-    shortcut("magnifyingglass", "搜索聊天", "drawer.search") { $0.push(GlobalSearchViewController()) }
-    shortcut("clock.arrow.circlepath", "聊天历史", "drawer.history") {
-      $0.push(ConversationListViewController())
+    let dismiss = UI.button("xmark", "关闭侧栏", id: "drawer.close", size: 16) { [weak self] in
+      self?.close()
     }
-    tagButton.contentHorizontalAlignment = .leading
-    tagButton.tintColor = Ink.onSurfaceVariant
-    tagButton.titleLabel?.font = .systemFont(ofSize: 14)
-    tagButton.setImage(UI.icon("tag", 15), for: .normal)
-    tagButton.addAction(UIAction { [weak self] _ in self?.filterTags() }, for: .touchUpInside)
-    tagButton.snp.makeConstraints { $0.height.equalTo(36) }
+    let header = UI.stack([logo, brand, search, dismiss], axis: .horizontal, spacing: 8)
+    header.setCustomSpacing(0, after: search)
+    header.isLayoutMarginsRelativeArrangement = true
+    header.layoutMargins = .init(top: 6, left: 10, bottom: 8, right: 0)
+
     list.backgroundColor = .clear
     list.dataSource = self
     list.delegate = self
     list.separatorStyle = .none
+    list.sectionHeaderTopPadding = 0
+    list.showsVerticalScrollIndicator = false
+    list.rowHeight = 48
     list.register(UITableViewCell.self, forCellReuseIdentifier: "thread")
-    let assistant = UI.pill(
-      chat?.assistant?.name ?? "默认助手", symbol: "person.crop.circle", selected: true
-    ) { [weak self] in self?.close { $0.pickAssistant() } }
-    assistant.contentHorizontalAlignment = .leading
-    assistant.accessibilityIdentifier = "drawer.assistantPicker"
-    let edit = UI.button("slider.horizontal.3", "助手设置", side: 38) { [weak self] in
-      self?.close { $0.push(AssistantListViewController()) }
-    }
-    let picker = UI.stack([assistant, edit], axis: .horizontal)
-    let bottom = UI.stack(axis: .horizontal, spacing: 0)
-    bottom.distribution = .fillEqually
-    func tab(
-      _ symbol: String, _ name: String, _ id: String,
-      _ action: @escaping (ChatViewController) -> Void
-    ) {
+    list.accessibilityIdentifier = "drawer.list"
+
+    func shortcut(
+      _ symbol: String, _ text: String, _ id: String, action: @escaping (ChatViewController) -> Void
+    ) -> UIButton {
       var c = UIButton.Configuration.plain()
-      c.title = name
-      c.image = UI.icon(symbol, 19)
-      c.imagePadding = 7
-      c.imagePlacement = .top
-      c.contentInsets = .init(top: 8, leading: 0, bottom: 6, trailing: 0)
-      c.baseForegroundColor = Ink.onSurfaceVariant
+      c.title = text
+      c.image = UI.icon(symbol, 18)
+      c.imagePadding = 14
+      c.baseForegroundColor = Ink.onSurface
+      c.contentInsets = .init(top: 0, leading: 12, bottom: 0, trailing: 10)
       c.titleTextAttributesTransformer = .init { attrs in
-        var a = attrs
-        a.font = .systemFont(ofSize: 11)
-        return a
+        var copy = attrs
+        copy.font = .systemFont(ofSize: 16, weight: .medium)
+        return copy
       }
-      let b = UIButton(
+      let button = UIButton(
         configuration: c, primaryAction: UIAction { [weak self] _ in self?.close(action) })
-      b.accessibilityIdentifier = id
-      bottom.addArrangedSubview(b)
+      button.contentHorizontalAlignment = .leading
+      button.accessibilityIdentifier = id
+      button.snp.makeConstraints { $0.height.equalTo(46) }
+      return button
     }
-    tab("person.2", "助手设置", "drawer.assistants") { $0.push(AssistantListViewController()) }
-    tab("sparkles", "菜单", "drawer.menu") { chat in
-      chat.choose(
-        "菜单",
-        options: [
-          ("AI翻译", { chat.push(TranslationPage()) }), ("扩展管理", { chat.push(ExtensionsPage()) }),
-        ])
+    let studio = shortcut("photo.on.rectangle.angled", "图像创作", "drawer.studio") { $0.studio() }
+    let favorites = shortcut("heart", "消息收藏", "drawer.favorites") { $0.push(FavoritesPage()) }
+    let history = shortcut("clock.arrow.circlepath", "聊天历史", "drawer.history") {
+      $0.push(ConversationListViewController())
     }
-    tab("heart", "收藏", "drawer.favorites") { $0.push(FavoritesPage()) }
-    tab("chart.bar", "统计数据", "drawer.stats") { $0.push(StatsPage()) }
-    tab("gearshape", "设置", "drawer.settings") { $0.push(SettingsPage()) }
-    let stack = UI.stack([
-      profileRow, shortcuts, UI.horizontalScroll(folders), tagButton, list, picker, bottom,
-    ])
+    let line = UIView()
+    line.backgroundColor = Ink.outlineVariant.withAlphaComponent(0.65)
+    line.snp.makeConstraints { $0.height.equalTo(1) }
+    filter.showsMenuAsPrimaryAction = true
+    firstHeading.accessibilityTraits = .header
+    firstHeading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let filterRow = UI.stack([firstHeading, filter], axis: .horizontal)
+    filterRow.isLayoutMarginsRelativeArrangement = true
+    filterRow.layoutMargins = .init(top: 3, left: 12, bottom: 3, right: 0)
+    let links = UI.stack([studio, favorites, history, line, filterRow], spacing: 0)
+    links.setCustomSpacing(12, after: history)
+    links.frame = CGRect(x: 0, y: 0, width: 320, height: 201)
+    list.tableHeaderView = links
+
+    let profile = UI.avatar(ChatPreferences.nickname, side: 34)
+    profile.isUserInteractionEnabled = false
+    let name = UI.label(ChatPreferences.nickname, 15, .semibold)
+    name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let label = UI.stack([profile, name], axis: .horizontal, spacing: 8)
+    label.isUserInteractionEnabled = false
+    let edit = UIButton(type: .system)
+    edit.accessibilityLabel = "编辑昵称，" + ChatPreferences.nickname
+    edit.addSubview(label)
+    label.snp.makeConstraints { $0.leading.trailing.centerY.equalToSuperview() }
+    edit.snp.makeConstraints {
+      $0.height.equalTo(44)
+      $0.width.greaterThanOrEqualTo(50)
+    }
+    edit.addAction(
+      UIAction { [weak self] _ in
+        self?.close { chat in
+          chat.ask("编辑昵称", value: ChatPreferences.nickname) { name in
+            ChatPreferences.defaults.set(name, forKey: "profile.nickname")
+            chat.renderSavedMessages()
+            chat.openDrawer()
+          }
+        }
+      }, for: .touchUpInside)
+    let settings = UI.button("gearshape", "设置", id: "drawer.settings") { [weak self] in
+      self?.close { $0.push(SettingsPage()) }
+    }
+    let identity = UI.stack([edit, settings], axis: .horizontal, spacing: 0)
+    identity.isLayoutMarginsRelativeArrangement = true
+    identity.layoutMargins = .init(top: 3, left: 8, bottom: 3, right: 2)
+    identity.backgroundColor = Ink.surfaceContainerHigh
+    identity.layer.cornerRadius = 25
+    let create = UI.pill("新对话", symbol: "square.and.pencil") { [weak self] in
+      self?.close { $0.newConversationTapped() }
+    }
+    create.accessibilityIdentifier = "drawer.new"
+    create.configuration?.background.backgroundColor = Ink.primary
+    create.configuration?.baseForegroundColor = Ink.onPrimary
+    create.configuration?.background.strokeWidth = 0
+    create.configuration?.background.cornerRadius = 25
+    create.configuration?.image = UI.icon("square.and.pencil", 17)
+    create.snp.makeConstraints {
+      $0.height.equalTo(50)
+      $0.width.equalTo(112)
+    }
+    let dock = UI.stack([identity, UIView(), create], axis: .horizontal, spacing: 6)
+    let stack = UI.stack([header, list, dock], spacing: 0)
+    stack.setCustomSpacing(10, after: list)
     sheet.addSubview(stack)
-    stack.snp.makeConstraints { $0.edges.equalTo(sheet.safeAreaLayoutGuide).inset(8) }
+    stack.snp.makeConstraints {
+      $0.edges.equalTo(sheet.safeAreaLayoutGuide).inset(
+        UIEdgeInsets(top: 0, left: 14, bottom: 12, right: 14))
+    }
     reload()
   }
 
   private func reload() {
-    folders.arrangedSubviews.forEach { $0.removeFromSuperview() }
-    let all = Set(((try? db.folderNames()) ?? []) + ChatPreferences.strings("emptyFolders"))
-      .sorted()
-    for name in [""] + all {
-      let button = UI.pill(
-        name.isEmpty ? "全部" : name, symbol: name.isEmpty ? "bubble.left" : "folder",
-        selected: (selectedFolder ?? "") == name
-      ) { [weak self] in
-        self?.selectedFolder = name.isEmpty ? nil : name
-        self?.reload()
-      }
-      if !name.isEmpty {
-        button.menu = UIMenu(children: [
-          UIAction(title: "重命名") { [weak self] _ in self?.manageFolder(name) },
-          UIAction(title: "删除", attributes: .destructive) { [weak self] _ in
-            self?.manageFolder(name, delete: true)
-          },
-        ])
-      }
-      folders.addArrangedSubview(button)
-    }
-    folders.addArrangedSubview(
-      UI.pill("新建", symbol: "plus") { [weak self] in self?.manageFolder(nil) })
-    tagButton.setTitle("  " + (selectedTag.map { $0 + "   ×" } ?? "按标签筛选"), for: .normal)
     index = (try? db.conversationIndex()) ?? ConversationIndex()
-    threadRows = index.visible(folder: selectedFolder).filter { item in
-      selectedTag.map { ChatPreferences.strings("tags." + item.id).contains($0) } ?? true
+    sections = index.recents(folder: selectedFolder, draftsOnly: draftsOnly) { item in
+      self.selectedTag.map { ChatPreferences.strings("tags." + item.id).contains($0) } ?? true
     }
-    list.backgroundView = threadRows.isEmpty ? UI.emptyState("bubble.left", "暂无对话") : nil
+    let conditions = [selectedFolder, selectedTag, draftsOnly ? "草稿" : nil].compactMap { $0 }
+      .joined(separator: " / ")
+    firstHeading.text = (sections.first?.title ?? "最近对话") + (filtered ? " · " + conditions : "")
+    filter.tintColor = filtered ? Ink.primary : Ink.onSurfaceVariant
+    filter.setImage(
+      UI.icon(
+        filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"),
+      for: .normal)
+    filter.menu = filterMenu()
+    if sections.isEmpty {
+      list.tableFooterView = UI.emptyState(
+        "bubble.left.and.bubble.right", filtered ? "没有符合条件的对话" : "暂无对话",
+        filtered ? "可在筛选菜单中重置条件" : "点下方「新对话」开始聊天")
+      list.tableFooterView?.frame.size.height = 190
+    } else {
+      list.tableFooterView = nil
+    }
     list.reloadData()
+  }
+
+  private var filtered: Bool { selectedFolder != nil || selectedTag != nil || draftsOnly }
+
+  private func filterMenu() -> UIMenu {
+    let names = Set(((try? db.folderNames()) ?? []) + ChatPreferences.strings("emptyFolders"))
+      .sorted()
+    var folders = names.map { name in
+      UIAction(title: name, image: UI.icon("folder"), state: selectedFolder == name ? .on : .off) {
+        [weak self] _ in
+        guard let self else { return }
+        self.selectedFolder = self.selectedFolder == name ? nil : name
+        self.reload()
+      }
+    }
+    folders.append(
+      UIAction(title: "新建文件夹", image: UI.icon("folder.badge.plus")) { [weak self] _ in
+        self?.manageFolder(nil)
+      })
+    if let selectedFolder {
+      folders.append(
+        UIAction(title: "重命名", image: UI.icon("pencil")) { [weak self] _ in
+          self?.manageFolder(selectedFolder)
+        })
+      folders.append(
+        UIAction(title: "删除文件夹", image: UI.icon("trash"), attributes: .destructive) {
+          [weak self] _ in
+          self?.manageFolder(selectedFolder, delete: true)
+        })
+    }
+    var tags = ChatPreferences.strings("chat.tags").map { tag in
+      UIAction(title: tag, state: selectedTag == tag ? .on : .off) { [weak self] _ in
+        guard let self else { return }
+        self.selectedTag = self.selectedTag == tag ? nil : tag
+        self.reload()
+      }
+    }
+    tags.append(
+      UIAction(title: "管理标签", image: UI.icon("tag")) { [weak self] _ in
+        self?.close { $0.push(TagPage()) }
+      })
+    return UIMenu(children: [
+      UIAction(
+        title: "全部会话", image: UI.icon("bubble.left.and.bubble.right"), state: filtered ? .off : .on
+      ) { [weak self] _ in
+        self?.selectedFolder = nil
+        self?.selectedTag = nil
+        self?.draftsOnly = false
+        self?.reload()
+      },
+      UIAction(title: "仅看草稿", image: UI.icon("pencil.line"), state: draftsOnly ? .on : .off) {
+        [weak self] _ in
+        self?.draftsOnly.toggle()
+        self?.reload()
+      },
+      UIMenu(title: selectedFolder ?? "文件夹", image: UI.icon("folder"), children: folders),
+      UIMenu(title: selectedTag ?? "标签", image: UI.icon("tag"), children: tags),
+    ])
+  }
+
+  func numberOfSections(in tableView: UITableView) -> Int { max(1, sections.count) }
+
+  func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+    section == 0 ? .leastNormalMagnitude : 36
+  }
+
+  func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+    guard section > 0 else { return nil }
+    let label = UI.label(sections[section].title, 13, .medium, color: Ink.onSurfaceVariant)
+    label.accessibilityTraits = .header
+    label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let header = UI.stack([label], axis: .horizontal)
+    header.backgroundColor = Ink.surfaceBright
+    header.isLayoutMarginsRelativeArrangement = true
+    header.layoutMargins = .init(top: 0, left: 12, bottom: 0, right: 0)
+    return header
+  }
+
+  func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    sections.isEmpty ? 0 : sections[section].rows.count
   }
 
   private func manageFolder(_ name: String?, delete: Bool = false) {
@@ -245,32 +341,9 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
     }
   }
 
-  private func filterTags() {
-    if selectedTag != nil {
-      selectedTag = nil
-      reload()
-      return
-    }
-    let tags = ChatPreferences.strings("chat.tags")
-    var choices: [(String, () -> Void)] = tags.map { value in
-      (
-        value,
-        { [weak self] in
-          self?.selectedTag = value
-          self?.reload()
-        }
-      )
-    }
-    choices.append(("管理标签", { [weak self] in self?.close { $0.push(TagPage()) } }))
-    chat?.choose("按标签筛选", options: choices, at: tagButton)
-  }
-
-  func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-    threadRows.count
-  }
   func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
     let cell = tableView.dequeueReusableCell(withIdentifier: "thread", for: indexPath)
-    let thread = threadRows[indexPath.row]
+    let thread = sections[indexPath.section].rows[indexPath.row]
     let selected = thread.id == chat?.conversation.id
     let pinned = index.pinned.contains(thread.id)
     let tags = ChatPreferences.strings("tags." + thread.id)
@@ -278,25 +351,34 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
     content.text = (index.drafts.contains(thread.id) ? "草稿 · " : "") + thread.title
     content.textProperties.font = .systemFont(ofSize: 15, weight: selected ? .semibold : .regular)
     content.textProperties.numberOfLines = 1
-    content.image = pinned ? UI.icon("pin", 13) : nil
+    cell.accessibilityIdentifier = "drawer.thread." + thread.id
+    content.directionalLayoutMargins = .init(top: 4, leading: 12, bottom: 4, trailing: 10)
+    content.textProperties.color = selected ? Ink.onPrimaryContainer : Ink.onSurface
+    content.secondaryTextProperties.numberOfLines = 1
+    content.secondaryTextProperties.font = .systemFont(ofSize: 12)
+    content.secondaryTextProperties.color = Ink.onSurfaceVariant
+    content.image = UI.icon(pinned ? "pin.fill" : selected ? "bubble.left.fill" : "bubble.left", 15)
+    content.imageProperties.tintColor = selected || pinned ? Ink.primary : Ink.outline
+    content.imageToTextPadding = 12
     if !tags.isEmpty { content.secondaryText = tags.joined(separator: "  ·  ") }
     cell.contentConfiguration = content
     var background = UIBackgroundConfiguration.clear()
     background.backgroundColor = selected ? Ink.primaryContainer : .clear
+    background.backgroundInsets = .init(top: 2, leading: 0, bottom: 2, trailing: 0)
     background.cornerRadius = 14
     cell.backgroundConfiguration = background
     return cell
   }
 
   func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-    let thread = threadRows[indexPath.row]
+    let thread = sections[indexPath.section].rows[indexPath.row]
     close { $0.openThread(thread) }
   }
 
   func tableView(
     _ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint
   ) -> UIContextMenuConfiguration? {
-    let item = threadRows[indexPath.row]
+    let item = sections[indexPath.section].rows[indexPath.row]
     return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
       guard let self else { return nil }
       let pinned = ChatPreferences.strings("chat.pinned").contains(item.id)
@@ -352,7 +434,8 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
           self.reload()
         } catch { self.chat?.notice("归档失败", error.localizedDescription) }
       }
-      let delete = UIAction(title: "移入回收站", image: UI.icon("trash"), attributes: .destructive) { _ in
+      let delete = UIAction(title: "移入回收站", image: UI.icon("trash"), attributes: .destructive) {
+        _ in
         if self.chat?.conversation.id == item.id, self.chat?.busy == true {
           self.chat?.notice("请先停止当前任务")
           return
@@ -377,7 +460,14 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
 
   private func buildTools() {
     let scroll = UIScrollView()
-    let stack = UI.stack(spacing: 12)
+    let stack = UI.stack(spacing: 4)
+    let close = UI.button("xmark", "关闭侧栏", size: 16) { [weak self] in self?.close() }
+    stack.addArrangedSubview(UI.stack([UI.label("对话工具", 22, .bold), close], axis: .horizontal))
+    func group(_ name: String) {
+      let caption = UI.label(name, 13, .medium, color: Ink.onSurfaceVariant)
+      stack.setCustomSpacing(18, after: stack.arrangedSubviews.last!)
+      stack.addArrangedSubview(caption)
+    }
     sheet.addSubview(scroll)
     scroll.addSubview(stack)
     scroll.snp.makeConstraints { $0.edges.equalTo(sheet.safeAreaLayoutGuide) }
@@ -389,8 +479,13 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
       _ icon: String, _ title: String, _ detail: String? = nil,
       _ action: @escaping (ChatViewController) -> Void
     ) {
-      stack.addArrangedSubview(UI.tile(icon, title, detail) { [weak self] in self?.close(action) })
+      let row = UI.row(
+        icon, title, detail: detail, tint: icon == "trash" ? .systemRed : Ink.primary
+      ) { [weak self] in self?.close(action) }
+      row.layer.cornerRadius = 15
+      stack.addArrangedSubview(row)
     }
+    group("记忆与上下文")
     entry("tablecells", "对话记忆表", "查看并管理结构化记忆表") { $0.push(StructuredMemoryTablesViewController()) }
     entry("viewfinder", "查看对话上下文", "预览下一次模型请求的消息与工具") { $0.inspectContext() }
     entry("arrow.triangle.branch", "Git 状态", "选择已授权的工作区") {
@@ -398,6 +493,7 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
     }
     entry("text.bubble", "会话系统提示词") { $0.editSystemPrompt() }
     entry("arrow.down.right.and.arrow.up.left", "压缩上下文") { $0.compressionOptions() }
+    group("会话操作")
     entry("point.topleft.down.to.point.bottomright.curvepath", "创建分支") { $0.createBranch() }
     entry("speaker.wave.2", "朗读最新回复") { $0.speakLatestReply() }
     entry("square.and.arrow.up", "导出对话") { $0.exportChat() }
@@ -414,8 +510,11 @@ extension ChatViewController {
         }
       } else {
         jumpTarget = messageID
-        if let appWorkspace { appWorkspace.showChat() }
-        else { navigationController?.popToViewController(self, animated: true) }
+        if let appWorkspace {
+          appWorkspace.showChat()
+        } else {
+          navigationController?.popToViewController(self, animated: true)
+        }
       }
       return
     }
@@ -456,7 +555,15 @@ extension ChatViewController {
     choose("选择助手", options: choices)
   }
 
-  func studio() { push(ImageGenerationViewController()) }
+  func studio(copyDraft: Bool = false) {
+    let studio = ImageGenerationViewController()
+    if copyDraft {
+      studio.initialPrompt = inputViewBox.text
+      studio.initialImages = pendingImages
+    }
+    if provider.isImageModel { studio.initialModel = provider }
+    push(studio)
+  }
 
   func editSystemPrompt() {
     let key = "chat.prompt." + conversation.id

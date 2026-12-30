@@ -13,15 +13,24 @@ struct StudioLibrary {
   let root: URL
   private(set) var entries: [StudioEntry] = []
   var catalog: URL { root.appendingPathComponent("catalog.json") }
-  init(
-    root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+  static var defaultRoot: URL {
+    #if DEBUG
+      if ProcessInfo.processInfo.arguments.contains("--ui-testing-chat") {
+        return FileManager.default.temporaryDirectory.appendingPathComponent("TestImages")
+      }
+    #endif
+    return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("GeneratedImages")
-  ) throws {
+  }
+
+  init(root: URL = StudioLibrary.defaultRoot) throws {
     self.root = root
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let previous =
+    let previous: [StudioEntry] =
       FileManager.default.fileExists(atPath: catalog.path)
       ? try JSONDecoder().decode([StudioEntry].self, from: Data(contentsOf: catalog)) : []
+    let byName = Dictionary(
+      previous.map { ($0.filename, $0) }, uniquingKeysWith: { first, _ in first })
     for folder in ["", "Favorites"] {
       let path = folder.isEmpty ? root : root.appendingPathComponent(folder)
       guard FileManager.default.fileExists(atPath: path.path) else { continue }
@@ -32,7 +41,7 @@ struct StudioLibrary {
         let date =
           (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
         entries.append(
-          previous.first { $0.filename == name }
+          byName[name]
             ?? StudioEntry(
               filename: name, prompt: "", model: "", date: date, favorite: !folder.isEmpty,
               deleted: false))
@@ -45,17 +54,24 @@ struct StudioLibrary {
     let name = UUID().uuidString + ".png"
     let item = StudioEntry(
       filename: name, prompt: prompt, model: model, date: Date(), favorite: false, deleted: false)
+    // The studio and the chat can both finish a job while either screen is open.
+    // Refresh before a mutation so neither can overwrite the other's catalog.
+    let latest = try StudioLibrary(root: root)
     try data.write(to: url(item), options: [.atomic, .completeFileProtection])
-    try save([item] + entries)
+    do { try save([item] + latest.entries) } catch {
+      try? FileManager.default.removeItem(at: url(item))
+      throw error
+    }
     return name
   }
   mutating func update(_ item: StudioEntry, change: (inout StudioEntry) -> Void) throws {
-    var copy = entries
+    var copy = try StudioLibrary(root: root).entries
     guard let index = copy.firstIndex(where: { $0.filename == item.filename }) else { return }
     change(&copy[index])
     try save(copy)
   }
   mutating func clearTrash() throws {
+    entries = try StudioLibrary(root: root).entries
     for item in entries where item.deleted { try FileManager.default.removeItem(at: url(item)) }
     try save(entries.filter { !$0.deleted })
   }

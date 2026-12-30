@@ -7,41 +7,44 @@ import UIKit
 final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   PHPickerViewControllerDelegate
 {
+  var initialPrompt = ""
+  var initialImages: [Data] = []
+  var initialModel: ProviderRecord?
+  var showAlbum = false
   private var provider: ProviderRecord?
   private var library: StudioLibrary?
   private var references: [Data] = []
   private var recent: [String] = []
   private var job: Task<Void, Never>?
+  private var requestID = UUID().uuidString
   private var studioSection = 0
   private var grouped = ChatPreferences.flag("images.grouped")
   private let scroll = UIScrollView()
   private let results = UI.stack(spacing: 12)
   private let input = UITextView()
-  private let placeholder = UI.label("描述您想要生成的图片...", 14, color: Ink.outline)
-  private let composer = UI.stack()
-  private let tabs = UI.stack(axis: .horizontal)
+  private let placeholder = UI.label("描述你想生成的图片…", 16, color: Ink.onSurfaceVariant)
+  private let composer = UI.stack(spacing: 4)
+  private let tabs = UI.stack(axis: .horizontal, spacing: 4)
+  private let ratios = UI.stack(axis: .horizontal, spacing: 6)
   private let referenceBar = UI.stack(axis: .horizontal)
-  private lazy var search = UI.search("搜索图片", target: self, action: #selector(reload))
-  private lazy var modelButton = UI.button("cube", "选择图像模型") { [weak self] in self?.pickModel() }
-  private lazy var send = UI.button("arrow.up", "生成图片", side: 40) { [weak self] in self?.submit() }
+  private lazy var search = UI.search("搜索图片或模型", target: self, action: #selector(reload))
+  private lazy var modelButton = UI.pill("选择图像模型", symbol: "cube", selected: true) { [weak self] in
+    self?.pickModel()
+  }
+  private lazy var send = UI.button("arrow.up", "生成图片", id: "studio.send", side: 42) {
+    [weak self] in self?.submit()
+  }
   private var inputHeight: Constraint?
-  private var size = UserDefaults.standard.string(forKey: "images.size") ?? "1024x1024"
-  private var count = max(1, UserDefaults.standard.integer(forKey: "images.count"))
-  private var quality = UserDefaults.standard.string(forKey: "images.quality") ?? ""
-  private var style = UserDefaults.standard.string(forKey: "images.style") ?? ""
+  private lazy var ratioScroll = UI.horizontalScroll(ratios, height: 42)
+  private lazy var referenceScroll = UI.horizontalScroll(referenceBar, height: 60)
+  private var loadingPhotos = 0
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    do { library = try StudioLibrary() } catch { notice("无法读取相册", error.localizedDescription) }
-    let selected = ChatPreferences.strings("images.model")
-    if selected.count == 2,
-      var record = try? ChatPreferences.providers().first(where: {
-        $0.id == selected[0] && $0.api == .openAI
-      })
-    {
-      record.model = selected[1]
-      provider = record
-    }
+    studioSection = showAlbum ? 1 : 0
+    input.text = initialPrompt
+    references = initialImages
+    provider = initialModel ?? StudioModels.selected
     navigationItem.rightBarButtonItems = [
       UIBarButtonItem(
         image: UI.icon("ellipsis"), primaryAction: UIAction { [weak self] _ in self?.options() }),
@@ -51,97 +54,193 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
           guard let self else { return }
           if self.studioSection == 0 { self.studioSection = 1 }
           self.search.isHidden.toggle()
+          self.search.text = ""
+          self.reload()
           if !self.search.isHidden {
             self.search.becomeFirstResponder()
           } else {
-            self.search.text = ""
             self.search.resignFirstResponder()
           }
-          self.reload()
         }),
     ]
+    navigationItem.rightBarButtonItems?.first?.accessibilityLabel = "创作菜单"
+    navigationItem.rightBarButtonItems?.last?.accessibilityLabel = "搜索图片"
     search.isHidden = true
     scroll.addSubview(results)
     scroll.keyboardDismissMode = .interactive
+    scroll.alwaysBounceVertical = true
+    scroll.showsVerticalScrollIndicator = false
     results.snp.makeConstraints {
       $0.edges.equalTo(scroll.contentLayoutGuide).inset(2)
       $0.width.equalTo(scroll.frameLayoutGuide).offset(-4)
     }
     input.backgroundColor = .clear
-    input.layer.cornerRadius = 16
-    input.layer.borderWidth = 0.8
-    input.layer.borderColor = Ink.outline.cgColor
-    input.font = .systemFont(ofSize: 14)
+    input.font = .systemFont(ofSize: 16)
+    input.textColor = Ink.onSurface
     input.accessibilityIdentifier = "studio.prompt"
-    input.textContainerInset = .init(top: 16, left: 12, bottom: 16, right: 12)
+    input.accessibilityLabel = "图片描述"
+    input.textContainerInset = .init(top: 11, left: 5, bottom: 10, right: 5)
     input.delegate = self
     input.addSubview(placeholder)
-    placeholder.snp.makeConstraints { $0.leading.top.equalToSuperview().inset(17) }
-    input.snp.makeConstraints { inputHeight = $0.height.equalTo(54).constraint }
-    composer.addArrangedSubview(UI.horizontalScroll(referenceBar, height: 60))
+    placeholder.snp.makeConstraints {
+      $0.leading.equalToSuperview().inset(10)
+      $0.top.equalToSuperview().inset(11)
+    }
+    input.snp.makeConstraints { inputHeight = $0.height.equalTo(64).priority(999).constraint }
+    UI.card(composer, radius: 26, elevated: true)
+    composer.isLayoutMarginsRelativeArrangement = true
+    composer.layoutMargins = .init(top: 6, left: 10, bottom: 10, right: 10)
+    composer.addArrangedSubview(referenceScroll)
     composer.addArrangedSubview(input)
-    let settings = UI.button("wrench.and.screwdriver", "生成设置") { [weak self] in self?.configure() }
-    let add = UI.button("plus", "添加参考图") { [weak self] in self?.pickReference() }
-    let quick = UI.button("bolt", "图像快捷消息") { [weak self] in self?.quickPrompts() }
-    send.layer.cornerRadius = 20
+    let settings = UI.button("slider.horizontal.3", "生成设置", id: "studio.settings", side: 40) {
+      [weak self] in
+      guard let self else { return }
+      guard let provider = self.provider else {
+        self.pickModel()
+        return
+      }
+      self.presentImageOptions(provider) { [weak self] in self?.parametersChanged() }
+    }
+    let add = UI.button("plus", "添加参考图", id: "studio.add", side: 40) { [weak self] in
+      self?.pickReference()
+    }
+    let quick = UI.button("bolt", "图像快捷消息", side: 36) { [weak self] in self?.quickPrompts() }
+    modelButton.accessibilityIdentifier = "studio.model"
+    modelButton.configuration?.titleLineBreakMode = .byTruncatingTail
+    modelButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    modelButton.snp.makeConstraints { $0.width.lessThanOrEqualTo(265) }
+    send.layer.cornerRadius = 21
     composer.addArrangedSubview(
-      UI.stack([modelButton, settings, add, quick, UIView(), send], axis: .horizontal, spacing: 6))
+      UI.stack([add, modelButton, settings, quick, UIView(), send], axis: .horizontal, spacing: 2))
     tabs.distribution = .fillEqually
-    let layout = UI.stack([search, scroll, composer, tabs], spacing: 14)
+    tabs.backgroundColor = Ink.surfaceContainerHigh
+    tabs.layer.cornerRadius = 20
+    tabs.isLayoutMarginsRelativeArrangement = true
+    tabs.layoutMargins = .init(top: 4, left: 4, bottom: 4, right: 4)
+    let layout = UI.stack([tabs, search, scroll, ratioScroll, composer], spacing: 10)
     view.addSubview(layout)
     layout.snp.makeConstraints {
-      $0.leading.trailing.equalTo(view.safeAreaLayoutGuide).inset(16)
-      $0.top.equalTo(view.safeAreaLayoutGuide).offset(12)
-      $0.bottom.equalTo(view.keyboardLayoutGuide.snp.top).offset(-4)
+      $0.centerX.equalTo(view.safeAreaLayoutGuide)
+      $0.width.equalTo(view.safeAreaLayoutGuide).offset(-28).priority(999)
+      $0.width.lessThanOrEqualTo(708)
+      $0.top.equalTo(view.safeAreaLayoutGuide).offset(10)
+      $0.bottom.equalTo(view.keyboardLayoutGuide.snp.top).offset(-9)
+      $0.bottom.lessThanOrEqualTo(view.safeAreaLayoutGuide).offset(-9)
+    }
+  }
+
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    do { library = try StudioLibrary() } catch {
+      library = nil
+      notice("无法读取相册", error.localizedDescription)
+    }
+    if let chosen = provider,
+      var latest = StudioModels.available.first(where: { $0.id == chosen.id })
+    {
+      latest.model = chosen.model
+      provider = latest
+    } else {
+      provider = StudioModels.selected
     }
     reload()
   }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    if input.bounds.width != lastWidth {
+      lastWidth = input.bounds.width
+      updateComposer()
+    }
+  }
+  private var lastWidth: CGFloat = 0
+
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
     if isMovingFromParent { job?.cancel() }
   }
 
-  @objc private func reload() {
-    title = ["图片生成", "相册", "空间", "回收站"][studioSection]
-    tabs.arrangedSubviews.forEach { $0.removeFromSuperview() }
-    for (i, item) in [("paintpalette", "图片生成"), ("photo", "相册"), ("heart", "空间")].enumerated() {
-      let button = UI.pill(item.1, symbol: item.0, selected: studioSection == i) { [weak self] in
-        self?.view.endEditing(true)
-        self?.studioSection = i
-        self?.search.isHidden = true
-        self?.search.text = ""
-        self?.reload()
+  private func parametersChanged() {
+    requestID = UUID().uuidString
+    reload()
+  }
+
+  private func refreshRatios() {
+    ratioScroll.isHidden = studioSection != 0 || provider == nil
+    ratios.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    guard let provider else { return }
+    let options = ImageOptions.current(provider)
+    for ratio in ImageOptions.ratios(provider) {
+      let selected = options.customSize.isEmpty && ratio == options.ratio
+      let icon =
+        ratio == "1:1"
+        ? "square" : ["9:16", "3:4", "2:3"].contains(ratio) ? "rectangle.portrait" : "rectangle"
+      let button = UI.pill(ratio, symbol: icon, selected: selected) { [weak self] in
+        var value = options
+        value.customSize = ""
+        value.ratio = ratio
+        value.save(for: provider)
+        self?.parametersChanged()
       }
-      button.configuration?.imagePlacement = .top
-      button.configuration?.imagePadding = 6
+      button.accessibilityIdentifier = "studio.ratio." + ratio
+      if selected { button.accessibilityTraits.insert(.selected) }
       button.configuration?.background.strokeWidth = 0
-      button.configuration?.background.cornerRadius = 22
-      if studioSection != i { button.configuration?.background.backgroundColor = .clear }
+      ratios.addArrangedSubview(button)
+    }
+    if !options.customSize.isEmpty {
+      ratios.insertArrangedSubview(UI.badge(options.customSize, color: Ink.primary), at: 0)
+    }
+    if options.count > 1 {
+      ratios.insertArrangedSubview(UI.badge("\(options.count) 张", color: Ink.primary), at: 0)
+    }
+  }
+
+  @objc private func reload() {
+    title = ["图像创作", "相册", "收藏", "回收站"][studioSection]
+    tabs.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    for (i, name) in ["创作", "相册", "收藏"].enumerated() {
+      let button = UI.pill(name) { [weak self] in self?.show(i) }
+      button.configuration?.background.strokeWidth = 0
+      button.configuration?.background.cornerRadius = 16
+      button.configuration?.background.backgroundColor =
+        studioSection == i ? Ink.surfaceBright : .clear
+      button.configuration?.baseForegroundColor =
+        studioSection == i ? Ink.primary : Ink.onSurfaceVariant
       button.accessibilityIdentifier = "studio.tab.\(i)"
+      if studioSection == i { button.accessibilityTraits.insert(.selected) }
       tabs.addArrangedSubview(button)
     }
     composer.isHidden = studioSection != 0
-    modelButton.setImage(
-      provider.map { UI.logo($0.model, size: 24) } ?? UI.icon("cube"), for: .normal)
-    modelButton.accessibilityValue = provider?.model
+    modelButton.configuration?.title = provider?.model ?? "选择模型"
+    modelButton.configuration?.image =
+      provider.map { UI.logo($0.model, size: 16) } ?? UI.icon("cube", 15)
+    modelButton.accessibilityValue = provider?.name
+    modelButton.isEnabled = job == nil
+    refreshRatios()
     referenceBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
-    composer.arrangedSubviews.first?.isHidden = references.isEmpty
+    referenceScroll.isHidden = references.isEmpty
     for (i, data) in references.enumerated() {
       let button = UIButton(type: .custom)
       button.setImage(UIImage(data: data), for: .normal)
       button.imageView?.contentMode = .scaleAspectFill
-      button.layer.cornerRadius = 8
+      button.layer.cornerRadius = 12
       button.clipsToBounds = true
+      let remove = UIImageView(image: UI.icon("xmark.circle.fill", 16))
+      remove.tintColor = .white
+      remove.backgroundColor = .black.withAlphaComponent(0.55)
+      remove.layer.cornerRadius = 9
+      button.addSubview(remove)
+      remove.snp.makeConstraints { $0.top.trailing.equalToSuperview().inset(3) }
       button.snp.makeConstraints { $0.width.height.equalTo(56) }
       button.accessibilityLabel = "移除参考图 \(i+1)"
       button.addAction(
         UIAction { [weak self] _ in
           self?.references.remove(at: i)
-          self?.reload()
+          self?.parametersChanged()
         }, for: .touchUpInside)
       referenceBar.addArrangedSubview(button)
     }
-    textViewDidChange(input)
+    updateComposer()
     results.arrangedSubviews.forEach { $0.removeFromSuperview() }
     var items = (library?.entries ?? []).filter { item in
       if studioSection == 3 { return item.deleted }
@@ -169,6 +268,10 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     }
     scroll.viewWithTag(8103)?.removeFromSuperview()
     if items.isEmpty && results.arrangedSubviews.isEmpty {
+      if studioSection == 0 {
+        inspiration()
+        return
+      }
       let icon = UIImageView(image: UI.icon(studioSection == 2 ? "heart" : "photo", 50))
       icon.tintColor = Ink.onSurfaceVariant
       icon.contentMode = .center
@@ -202,6 +305,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
       photo.imageView?.contentMode = .scaleAspectFill
       photo.clipsToBounds = true
       photo.layer.cornerRadius = 14
+      photo.accessibilityIdentifier = "studio.result." + item.filename
       photo.accessibilityLabel = item.prompt.isEmpty ? "生成图片" : item.prompt
       if let file = library?.url(item), let src = CGImageSourceCreateWithURL(file as CFURL, nil),
         let thumb = CGImageSourceCreateThumbnailAtIndex(
@@ -218,77 +322,83 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
       photo.snp.makeConstraints { $0.edges.equalToSuperview() }
     }
   }
+
+  private func show(_ section: Int) {
+    view.endEditing(true)
+    studioSection = section
+    search.isHidden = true
+    search.text = ""
+    scroll.setContentOffset(.zero, animated: false)
+    reload()
+  }
+
+  private func inspiration() {
+    if provider == nil {
+      results.addArrangedSubview(
+        UI.group([
+          UI.row("plus", "连接图像模型", detail: "选择已有服务或接入生图 API", tint: Ink.primary, id: "studio.setup")
+          {
+            [weak self] in self?.pickModel()
+          }
+        ]))
+    }
+    let title = UI.label("创作灵感", 21, .bold)
+    let tip = UI.label("点选填入提示词", 13, color: Ink.onSurfaceVariant)
+    let header = UI.stack([title, UIView(), tip], axis: .horizontal)
+    header.isLayoutMarginsRelativeArrangement = true
+    header.layoutMargins = .init(top: 12, left: 4, bottom: 0, right: 4)
+    results.addArrangedSubview(header)
+    results.addArrangedSubview(
+      StudioIdeas.cards { [weak self] prompt in
+        self?.input.insertText(prompt)
+        self?.updateComposer()
+      })
+    let saved = (library?.entries ?? []).filter { !$0.deleted }
+    if !saved.isEmpty {
+      results.addArrangedSubview(
+        UI.row("photo.stack", "最近作品", detail: saved.first?.prompt, tint: Ink.primary) {
+          [weak self] in self?.show(1)
+        })
+    } else if let provider {
+      let hint = UI.label(provider.name + " · 生成可能按张计费", 13, color: Ink.onSurfaceVariant, lines: 2)
+      hint.textAlignment = .center
+      results.addArrangedSubview(hint)
+    }
+  }
+
   func textViewDidChange(_ textView: UITextView) {
+    requestID = UUID().uuidString
+    updateComposer()
+  }
+
+  private func updateComposer() {
     placeholder.isHidden = !input.text.isEmpty
     if input.bounds.width > 0 {
       let height = input.sizeThatFits(
         CGSize(width: input.bounds.width, height: .greatestFiniteMagnitude)
       ).height
-      inputHeight?.update(offset: min(140, max(54, height)))
-      input.isScrollEnabled = height > 140
+      inputHeight?.update(offset: min(128, max(64, height)))
+      input.isScrollEnabled = height > 128
     }
     send.isEnabled =
-      job != nil || !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      job != nil
+      || (loadingPhotos == 0 && !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     send.setImage(UI.icon(job == nil ? "arrow.up" : "stop.fill"), for: .normal)
     send.backgroundColor = send.isEnabled ? Ink.primary : Ink.surfaceContainerHigh
     send.tintColor = send.isEnabled ? Ink.onPrimary : Ink.onSurfaceVariant
     send.accessibilityLabel = job == nil ? "生成图片" : "取消生成"
   }
+
   private func pickModel() {
-    let providers = ((try? ChatPreferences.providers()) ?? []).filter { $0.api == .openAI }
-    var choices = providers.map { record -> (String, () -> Void) in
-      (
-        record.name,
-        { [weak self] in
-          guard let self else { return }
-          let model = self.provider?.id == record.id ? self.provider?.model : nil
-          self.ask("图片模型 ID", value: model ?? record.model) { name in
-            guard !name.isEmpty else { return }
-            var selected = record
-            selected.model = name
-            self.provider = selected
-            UserDefaults.standard.set([record.id, name], forKey: "images.model")
-            self.reload()
-          }
-        }
-      )
+    let page = ImageModelPage()
+    page.current = provider
+    page.onSelect = { [weak self] value in
+      self?.provider = value
+      self?.parametersChanged()
     }
-    choices.append(("配置提供商", { [weak self] in self?.push(ProviderSettingsViewController()) }))
-    choose("选择图像服务", options: choices, message: "支持兼容 OpenAI 的图片生成和编辑接口。")
+    push(page)
   }
-  private func configure() {
-    let alert = UIAlertController(title: "生成设置", message: "尺寸、张数、质量、风格", preferredStyle: .alert)
-    for (hint, value) in [
-      ("尺寸", size), ("张数 1–4", String(count)), ("质量（可选）", quality), ("风格（可选）", style),
-    ] {
-      alert.addTextField {
-        $0.placeholder = hint
-        $0.text = value
-        $0.autocapitalizationType = .none
-        $0.autocorrectionType = .no
-      }
-    }
-    alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-    alert.addAction(
-      UIAlertAction(title: "保存", style: .default) { [weak self, weak alert] _ in
-        guard let self, let fields = alert?.textFields else { return }
-        let values = fields.map { ($0.text ?? "").trimmingCharacters(in: .whitespaces) }
-        guard values[0].range(of: #"^\d{2,5}x\d{2,5}$"#, options: .regularExpression) != nil,
-          let count = Int(values[1]), (1...4).contains(count)
-        else {
-          self.notice("请填写如 1024x1024 的尺寸以及 1 到 4 的张数")
-          return
-        }
-        self.size = values[0]
-        self.count = count
-        self.quality = values[2]
-        self.style = values[3]
-        for (i, key) in ["size", "count", "quality", "style"].enumerated() {
-          UserDefaults.standard.set(values[i], forKey: "images." + key)
-        }
-      })
-    present(alert, animated: true)
-  }
+
   private func options() {
     choose(
       "菜单",
@@ -328,20 +438,32 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   private func pickReference() {
     var config = PHPickerConfiguration()
     config.filter = .images
-    config.selectionLimit = 0
+    let remaining = 4 - references.count - loadingPhotos
+    guard remaining > 0 else {
+      notice("最多添加 4 张参考图")
+      return
+    }
+    config.selectionLimit = remaining
     let picker = PHPickerViewController(configuration: config)
     picker.delegate = self
     present(picker, animated: true)
   }
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
+    loadingPhotos += results.count
+    updateComposer()
     for item in results {
       item.itemProvider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-        guard let image = object as? UIImage, let data = image.jpegData(compressionQuality: 0.85)
-        else { return }
+        let data = (object as? UIImage)?.jpegData(compressionQuality: 0.85)
         DispatchQueue.main.async {
-          self?.references.append(data)
-          self?.reload()
+          guard let self else { return }
+          self.loadingPhotos -= 1
+          defer { self.parametersChanged() }
+          guard let data, data.count <= 8_388_608, self.references.count < 4 else {
+            self.notice("无法加入参考图，请使用 8 MB 以内的图片。")
+            return
+          }
+          self.references.append(data)
         }
       }
     }
@@ -353,6 +475,21 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
       ("分享", { [weak self] in self?.share([file]) }),
     ]
     if !item.deleted {
+      choices.append(
+        (
+          "添加到对话",
+          { [weak self] in
+            guard let self, let chat = self.activeChat,
+              let image = UIImage(contentsOfFile: file.path)
+            else { return }
+            guard !chat.busy, self.job == nil else {
+              self.notice("请等当前任务结束")
+              return
+            }
+            self.appWorkspace?.showChat()
+            chat.addImage(image)
+          }
+        ))
       choices.append(
         (
           item.favorite ? "取消收藏" : "收藏",
@@ -370,11 +507,13 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
             guard let image = UIImage(contentsOfFile: file.path),
               let data = image.jpegData(compressionQuality: 0.9)
             else { return }
-            self?.references.append(data)
-            self?.studioSection = 0
-            self?.search.isHidden = true
-            self?.search.text = ""
-            self?.reload()
+            guard let self, self.references.count < 4, data.count <= 8_388_608 else {
+              self?.notice("最多添加 4 张参考图，每张不能超过 8 MB。")
+              return
+            }
+            self.references.append(data)
+            self.requestID = UUID().uuidString
+            self.show(0)
           }
         ))
       if !item.prompt.isEmpty {
@@ -383,10 +522,8 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
             "使用提示词",
             { [weak self] in
               self?.input.text = item.prompt
-              self?.studioSection = 0
-              self?.search.isHidden = true
-              self?.search.text = ""
-              self?.reload()
+              self?.requestID = UUID().uuidString
+              self?.show(0)
             }
           ))
       }
@@ -409,9 +546,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
       return
     }
     guard let chosen = provider,
-      var latest = try? ChatPreferences.providers().first(where: {
-        $0.id == chosen.id && $0.api == .openAI
-      })
+      var latest = StudioModels.available.first(where: { $0.id == chosen.id })
     else {
       pickModel()
       return
@@ -423,6 +558,8 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     latest.model = chosen.model
     let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
     let attachments = references
+    let options = ImageOptions.current(latest)
+    let id = requestID
     view.endEditing(true)
     job = Task { [weak self] in
       guard let self else { return }
@@ -431,41 +568,119 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
         self.reload()
       }
       do {
-        let images = try await OpenAICompatibleImageGenerator().generate(
-          prompt: text, model: chosen.model, provider: latest, count: count, size: size,
-          quality: quality, style: style, references: attachments)
+        let images = try await ImageService.generate(
+          prompt: text, provider: latest, options: options,
+          references: attachments, requestID: id)
         try Task.checkCancellation()
-        for image in images {
-          if let data = image.pngData(),
-            let name = try library?.add(data, prompt: text, model: chosen.model)
-          {
+        for data in images {
+          if let name = try library?.add(data, prompt: text, model: chosen.model) {
             recent.append(name)
           }
         }
-      } catch { if !Task.isCancelled { notice("图片生成失败", error.localizedDescription) } }
+        requestID = UUID().uuidString
+        scroll.setContentOffset(.zero, animated: false)
+      } catch {
+        if !Task.isCancelled { notice("图片生成失败", error.localizedDescription) }
+      }
     }
     reload()
   }
 }
 
-private final class StudioPreview: UIViewController {
-  let file: URL
+enum StudioIdeas {
+  static let prompts = [
+    ("山湖晨雾", "清晨的高山湖泊，一叶白帆穿过薄雾，青绿松林层层叠叠，远处是金色日出，丝网印刷旅行海报，细腻纸张颗粒。"),
+    ("海边列车", "落日余晖洒在海面，一列复古绿皮火车沿海岸高架桥驶过，粉橙色云霞，日系电影构图，胶片质感。"),
+    ("星夜露营", "深蓝山谷里一顶亮着暖光的橙色帐篷，松树剪影，星河与一轮弯月，静谧梦幻的儿童绘本插画。"),
+  ]
+
+  static func cards(_ action: @escaping (String) -> Void) -> UIView {
+    let row = UI.stack(axis: .horizontal, spacing: 9)
+    row.distribution = .fillEqually
+    row.alignment = .fill
+    for (i, item) in prompts.enumerated() {
+      let card = UIButton(type: .custom)
+      card.accessibilityIdentifier = "studio.idea.\(i)"
+      card.accessibilityLabel = item.0
+      card.accessibilityHint = "填入提示词"
+      card.setBackgroundImage(UIImage(named: "StudioIdea\(i)"), for: .normal)
+      card.clipsToBounds = true
+      card.layer.cornerRadius = 18
+      card.layer.cornerCurve = .continuous
+      card.snp.makeConstraints { $0.height.equalTo(card.snp.width).multipliedBy(1.45) }
+      let label = UI.label(item.0, 14, .semibold, color: .white)
+      label.textAlignment = .center
+      label.adjustsFontSizeToFitWidth = true
+      card.addSubview(label)
+      label.snp.makeConstraints {
+        $0.leading.trailing.equalToSuperview().inset(5)
+        $0.bottom.equalToSuperview().inset(13)
+      }
+      card.addAction(UIAction { _ in action(item.1) }, for: .touchUpInside)
+      row.addArrangedSubview(card)
+    }
+    return row
+  }
+}
+
+final class StudioPreview: UIViewController, UIScrollViewDelegate {
+  private let file: URL?
+  private let image: UIImageView
+  private let zoom = UIScrollView()
+
   init(file: URL) {
     self.file = file
+    image = UIImageView(image: UIImage(contentsOfFile: file.path))
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  init(preview: UIImage) {
+    file = nil
+    image = UIImageView(image: preview)
     super.init(nibName: nil, bundle: nil)
   }
   required init?(coder: NSCoder) { fatalError() }
+
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = "查看原图"
-    let image = UIImageView(image: UIImage(contentsOfFile: file.path))
+    title = file == nil ? "聊天预览" : "查看原图"
+    zoom.maximumZoomScale = 5
+    zoom.delegate = self
     image.contentMode = .scaleAspectFit
-    view.addSubview(image)
-    image.snp.makeConstraints { $0.edges.equalTo(view.safeAreaLayoutGuide) }
+    view.addSubview(zoom)
+    zoom.addSubview(image)
+    zoom.snp.makeConstraints { $0.edges.equalTo(view.safeAreaLayoutGuide) }
+    image.snp.makeConstraints {
+      $0.edges.equalTo(zoom.contentLayoutGuide)
+      $0.size.equalTo(zoom.frameLayoutGuide)
+    }
+    let toggle = UITapGestureRecognizer(target: self, action: #selector(toggleZoom))
+    toggle.numberOfTapsRequired = 2
+    zoom.addGestureRecognizer(toggle)
     navigationItem.rightBarButtonItem = UIBarButtonItem(
       image: UI.icon("square.and.arrow.up"),
       primaryAction: UIAction { [weak self] _ in
-        if let self { self.share([self.file]) }
+        if let file = self?.file {
+          self?.share([file])
+        } else if let preview = self?.image.image {
+          self?.share([preview])
+        }
       })
+    navigationItem.rightBarButtonItem?.accessibilityLabel = "分享图片"
+  }
+
+  func viewForZooming(in scrollView: UIScrollView) -> UIView? { image }
+
+  @objc private func toggleZoom(_ gesture: UITapGestureRecognizer) {
+    if zoom.zoomScale > 1 {
+      zoom.setZoomScale(1, animated: true)
+      return
+    }
+    let focus = gesture.location(in: image)
+    let size = CGSize(width: zoom.bounds.width / 2.5, height: zoom.bounds.height / 2.5)
+    zoom.zoom(
+      to: CGRect(
+        x: focus.x - size.width / 2, y: focus.y - size.height / 2, width: size.width,
+        height: size.height), animated: true)
   }
 }

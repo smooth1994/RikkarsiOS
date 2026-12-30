@@ -696,6 +696,12 @@ final class ProviderEditorViewController: UIViewController {
             guard let self else { return }
             do {
                 let (headers, extra) = try parameters()
+                let record = ProviderRecord(id: "", name: "", baseURL: root, model: modelID, createdAt: 0, apiType: api.rawValue)
+                if !catalog && record.isImageModel {
+                    let request = try ProviderCheck.request(api: api, root: root, key: key, headers: headers, model: nil, extra: [:])
+                    send(request, catalog: true, imageModel: modelID)
+                    return
+                }
                 let request = try ProviderCheck.request(api: api, root: root, key: key, headers: headers, model: catalog ? nil : modelID, extra: extra)
                 if catalog { send(request, catalog: true) }
                 else {
@@ -707,7 +713,7 @@ final class ProviderEditorViewController: UIViewController {
         }
     }
 
-    private func send(_ request: URLRequest, catalog: Bool) {
+    private func send(_ request: URLRequest, catalog: Bool, imageModel: String? = nil) {
         invalidateCheck()
         discoverModelsButton.isEnabled = false
         check.isEnabled = false
@@ -723,7 +729,9 @@ final class ProviderEditorViewController: UIViewController {
                 invalidateCheck()
                 status.isHidden = false
                 status.text = catalog ? "获取到 \(models.count) 个模型" : "连接成功，已收到模型响应。"
-                if catalog { presentModelChoices(models) }
+                if let imageModel {
+                    status.text = models.contains(imageModel) ? "目录中有该图像模型。未实际生图，请在图像创作中验证。" : "目录中未找到该图像模型，请核对模型 ID 和生图权限。"
+                } else if catalog { presentModelChoices(models) }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 invalidateCheck()

@@ -118,6 +118,7 @@ nonisolated struct StoredChatPayload: Codable {
     let text: String
     let imageJPEGBase64: [String]
     var media: [InlineMedia]?
+    var studioFiles: [String]?
 
     var displayText: String {
         ([text] + (media ?? []).map { "▸ " + $0.name }).filter { !$0.isEmpty }.joined(separator:"\n")
@@ -164,6 +165,8 @@ struct OpenAICompatibleClient {
         var errorDescription: String? {
             switch self {
             case .invalidURL: return "Provider 地址无效。"
+            case let .httpStatus(403, detail) where detail.contains("API_KEY_CAPABILITY_NOT_ENABLED"):
+                return "当前 Key 不支持聊天接口。使用生图专用 Key 时，请切换到对应的图像模型或打开「图像创作」。"
             case let .httpStatus(code, detail): return "服务返回 HTTP \(code)：\(detail)"
             case let .service(detail): return detail
             case .invalidStream: return "服务响应中没有可识别的文本内容。"
@@ -198,7 +201,11 @@ struct OpenAICompatibleClient {
         if let calls = StoredAgentToolCallsPayload.decode(message.content) {
             return ChatTurn(role: "assistant", content: calls.text.isEmpty ? NSNull() : calls.text, toolCalls: calls.toolCalls, signedThinking:calls.signedThinking)
         }
-        return ChatTurn(role: message.role, content: StoredChatPayload.decode(message.content)?.requestContent ?? message.content,sentAt:message.createdAt)
+        let payload = StoredChatPayload.decode(message.content)
+        if message.role == "assistant", let payload, !payload.imageJPEGBase64.isEmpty {
+            return ChatTurn(role: "assistant", content: payload.text, sentAt: message.createdAt)
+        }
+        return ChatTurn(role: message.role, content: payload?.requestContent ?? message.content, sentAt: message.createdAt)
     }
 
     func requestBody(
@@ -393,109 +400,21 @@ struct OpenAICompatibleClient {
     }
 }
 
-enum ImageGenerationError: LocalizedError {
-    case invalidEndpoint, httpStatus(Int, String), emptyResponse
-    var errorDescription: String? {
-        switch self {
-        case .invalidEndpoint: return "Provider 图片生成地址无效。"
-        case let .httpStatus(code, detail): return "图片生成服务返回 HTTP \(code)：\(detail)"
-        case .emptyResponse: return "图片生成服务没有返回可用图片。"
-        }
-    }
-}
-
-struct OpenAICompatibleImageGenerator {
-    func generate(
-        prompt: String,
-        model: String,
-        provider: ProviderRecord,
-        count: Int = 1,
-        size: String = "1024x1024",
-        quality: String = "standard",
-        style: String = "",
-        references: [Data] = []
-    ) async throws -> [UIImage] {
-        guard let base = URL(string: provider.baseURL), var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { throw ImageGenerationError.invalidEndpoint }
-        let path = parts.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        parts.path = "/" + (path.isEmpty ? "" : path + "/") + (references.isEmpty ? "images/generations" : "images/edits")
-        guard let endpoint = parts.url else { throw ImageGenerationError.invalidEndpoint }
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 180
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let key = try KeychainStore().value(for: "provider.\(provider.id).api_key"), !key.isEmpty {
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        }
-        if let config = try AppDatabase.shared.requestConfiguration(providerID: provider.id),
-           let data = config.headersJSON.data(using: .utf8),
-           let headers = try JSONSerialization.jsonObject(with: data) as? [String: String] {
-            headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
-        }
-        var body: [String: Any] = [
-            "model": model,
-            "prompt": prompt,
-            "n": min(max(count, 1), 4),
-            "size": size
-        ]
-        if !quality.isEmpty { body["quality"] = quality }
-        if !style.isEmpty { body["style"] = style }
-        if !model.lowercased().contains("gpt-image") && references.isEmpty { body["response_format"] = "b64_json" }
-        if let config = try AppDatabase.shared.requestConfiguration(providerID: provider.id),
-           let data = config.bodyJSON.data(using: .utf8),
-           let custom = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            body.merge(custom) { _, new in new }
-        }
-        body["model"] = model
-        body["prompt"] = prompt
-        if references.isEmpty { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
-        else {
-            let boundary = "Boundary-" + UUID().uuidString
-            request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField:"Content-Type")
-            var data = Data()
-            func write(_ text:String) { data.append(contentsOf:text.utf8) }
-            for (key,value) in body where key.range(of:#"^[\w.-]+$"#,options:.regularExpression) != nil {
-                let content = try (value as? String) ?? String(decoding:JSONSerialization.data(withJSONObject:value,options:.fragmentsAllowed),as:UTF8.self)
-                write("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(content)\r\n")
-            }
-            for (index,image) in references.enumerated() {
-                let field = references.count == 1 ? "image" : "image[]"
-                write("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(field)\"; filename=\"image-\(index).jpg\"\r\nContent-Type: image/jpeg\r\n\r\n")
-                data.append(image)
-                write("\r\n")
-            }
-            write("--\(boundary)--\r\n")
-            request.httpBody = data
-        }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw ImageGenerationError.emptyResponse }
-        guard (200..<300).contains(http.statusCode) else {
-            let detail = String(decoding: data.prefix(500), as: UTF8.self)
-            throw ImageGenerationError.httpStatus(http.statusCode, detail)
-        }
-        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let entries = object?["data"] as? [[String: Any]] ?? []
-        var images: [UIImage] = []
-        for entry in entries {
-            if let encoded = entry["b64_json"] as? String, let imageData = Data(base64Encoded: encoded), let image = UIImage(data: imageData) {
-                images.append(image)
-            } else if let rawURL = entry["url"] as? String, let url = URL(string: rawURL) {
-                let (imageData, _) = try await URLSession.shared.data(from: url)
-                if let image = UIImage(data: imageData) { images.append(image) }
-            }
-        }
-        guard !images.isEmpty else { throw ImageGenerationError.emptyResponse }
-        return images
-    }
-}
-
 #if DEBUG
 // Used only by launches with the UI test flag. No outbound connection is made.
-private final class ChatFixtureProtocol: URLProtocol {
+final class ChatFixtureProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "example.invalid" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         guard let url = request.url else { return }
+        if url.path == "/v1/images/generations" || url.path == "/v1/images/edits" {
+            let image = UIImage(named: "StudioIdea1")?.pngData()?.base64EncodedString() ?? ""
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(#"{"data":[{"b64_json":"\#(image)"}]}"#.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let success = ProcessInfo.processInfo.arguments.contains("--sample-stream")
         let type = success ? "text/event-stream" : "application/json"
         guard let response = HTTPURLResponse(url:url,statusCode:success ? 200:503,httpVersion:"HTTP/1.1",headerFields:["Content-Type":type]) else { return }

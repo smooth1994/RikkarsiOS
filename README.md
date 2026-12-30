@@ -4,7 +4,31 @@ RikkaRs 是一款用 Swift 和 UIKit 开发的原生 AI 聊天客户端。你可
 
 **最低部署版本为 iOS 15.0**。编译和启动应用无需配置模型密钥。发送消息前，请先准备可用的模型服务、模型 ID 和服务要求的凭据。
 
-## 4.0.0 导航与功能
+## 5.0.0 图像生成
+
+### 使用神稳 AI 生成图片
+
+1. 进入 **设置 → 提供商 → 添加提供商**，选择「神稳 AI」。根地址为 `https://api.shenwenai.com/v1`，协议为 OpenAI。已有提供商只填了 `https://api.shenwenai.com` 也可直接用。
+2. 在密钥栏填入对应通道的生图专用 Key。点「获取模型列表」，将有权限的模型设为当前模型并保存。Grok 生图可用的模型 ID 以服务返回为准，例如 `grok-imagine-image` 或 `grok-imagine-image-quality`。若同时使用文字聊天，建议单独添加文字服务。
+3. 在聊天页切换到上述模型，标题下方显示「图像生成」。点输入区的调节按钮选择画幅和张数，点完成，输入描述并发送。也可以在 **工具 → 图像创作** 里选择服务和模型。选中灵感卡只填入文字。
+4. 图片出现在聊天里时，点图查看、双击缩放。原图在 **图像创作 → 相册**，可分享、收藏或用作参考图。移除会话不会同步清除创作相册。聊天备份只含聊天内的预览图，重要原图请另行保存。
+
+遇到 `API_KEY_CAPABILITY_NOT_ENABLED` 时，核对 Key 通道和模型 ID。生图 Key 不能用来请求普通文字聊天。V5 对已识别图像模型的「测试连接」只检查模型目录，不实际生图。详情见[服务商接入说明](https://shenwenai.com/docs/image-generation)。
+
+### 其他图像服务
+
+在 **设置 → 模型设置 → 图像模型** 中单独选择图像模型。创作页支持自定义 ID，聊天页按已知的模型 ID 识别图像能力。聊天输入框的加号可将当前文字、图片复制到图像创作页，不会自动提交。
+
+| 类型 | 请求方式 | 可用选项 |
+| --- | --- | --- |
+| OpenAI Images 兼容 | `images/generations`，有参考图时用 `images/edits` | 常用比例、自定义尺寸、张数、质量和风格 |
+| Grok Imagine | Images 路径及 `aspect_ratio` | 画幅、张数、单张参考图 |
+| Google Gemini 图像模型 | `models/{模型 ID}:generateContent` | 画幅、参考图 |
+| OpenRouter 官方地址的图像模型 | `chat/completions` 和 `modalities` | 画幅、参考图 |
+
+每次生图只发送当前描述、参考图及服务配置，不带聊天历史、记忆或工具。默认请求一张，多张请在生成设置里选择。服务实际支持的张数、比例、参考图和费用由提供商决定。取消会停止本机等待，服务商可能已开始处理并计费。
+
+### 导航与功能
 
 界面参考 [Cherry Studio 移动端](https://cherryai.com.cn/mobile) 和 [官方移动端项目](https://github.com/CherryHQ/cherry-studio-app) 的分区、模型对比和助手工作流。RikkaRs 使用原生 UIKit 实现，保留原有的 WCDB 数据、钥匙串、主题索引和左右抽屉。iPhone 主要入口在底部，支持新版系统导航的 iPad 会在顶部显示。
 
@@ -36,7 +60,7 @@ open RikkarsiOS.xcworkspace
 ## 发出第一条消息
 
 1. 进入 **设置 → 提供商 → 添加提供商**。首次使用也可以点新聊天页的「连接模型」。
-2. 选择提供商预设，核对自动填入的名称和 API 根地址。使用自定义服务时，手动选择协议并填写地址。输入 API Key，点击 **获取模型列表** 选择默认模型，也可以手动填写模型 ID。按需点击 **测试连接**，确认后会发出一次可能计费的短请求。最后点击 **保存**。
+2. 选择提供商预设，核对自动填入的名称和 API 根地址。使用自定义服务时，手动选择协议并填写地址。输入 API Key，点击 **获取模型列表** 选择默认模型，也可以手动填写模型 ID。文字模型按需点击 **测试连接**，确认后会发出一次可能计费的短请求。最后点击 **保存**。
 
    **高级设置** 默认收起，包含标签、键值对形式的额外请求头和 JSON 附加参数。附加参数也用于图片生成。API Key 请填在独立的密钥栏。温度和 Top P 可在助手编辑页通过滑块调整或恢复默认。
 3. 返回聊天页，选择刚配置的模型，核对标题下的助手和输入区的模型。
@@ -52,11 +76,11 @@ open RikkarsiOS.xcworkspace
 | Claude | `messages` |
 | Google | 流式使用 `models/{模型 ID}:streamGenerateContent`，非流式使用 `models/{模型 ID}:generateContent` |
 
-具体拼接逻辑见 [ProviderProtocol.swift](RikkarsiOS/Features/Providers/ProviderProtocol.swift)。
+具体拼接逻辑见 [ProviderProtocol.swift](RikkarsiOS/Features/Providers/Model/ProviderProtocol.swift)。
 
 ## 常用功能
 
-- **左侧抽屉**可查找历史消息、管理助手和收藏。长按会话可置顶、改名、移动到文件夹或归档。
+- **左侧抽屉**可搜索、查看收藏、打开图像创作或新建对话。会话按置顶和活动时间分组，点筛选图标可组合文件夹、标签和草稿条件。助手管理在底部「助手」页。长按会话可置顶、改名、移动到文件夹或归档。
 - **右侧抽屉**可预览上下文、查看记忆、调整会话提示词、压缩历史或导出对话。
 - **聊天输入区**可添加附件或使用语音输入。应用支持识别图片和 PDF 中的文字，并在回复中显示公式、表格和 Mermaid 图表。
 
@@ -81,6 +105,7 @@ open RikkarsiOS.xcworkspace
 | [Navigation](RikkarsiOS/Navigation/) | 五个导航栈、当前聊天路由与跨页面跳转 |
 | [DesignSystem](RikkarsiOS/DesignSystem/) | 主题、列表、分组、导航栏和弹窗 |
 | [Features/Assistants](RikkarsiOS/Features/Assistants/) | 助手模板、列表和编辑 |
+| [Features/Studio](RikkarsiOS/Features/Studio/) | 图像模型、生成请求、参考图、灵感卡和本地相册 |
 | [Features/Comparison](RikkarsiOS/Features/Comparison/) | 多模型并发、取消、逐个结果展示与继续对话 |
 | [Features/History](RikkarsiOS/Features/History/) | 会话索引、草稿和文件夹筛选、批量管理 |
 | [Features/Library](RikkarsiOS/Features/Library/) | 资料库、收藏与统计 |

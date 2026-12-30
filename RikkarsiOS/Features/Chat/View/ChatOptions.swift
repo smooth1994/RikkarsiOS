@@ -56,11 +56,12 @@ final class FileOptionsPage: MaterialPage {
     }
     options.append(("doc", "上传文件", { $0.chooseImages() }))
     options.append(("waveform.circle", "语音模式", { $0.toggleVoiceMode() }))
+    options.append(("photo.on.rectangle.angled", "图像创作", { $0.studio(copyDraft: true) }))
     options.append(("rectangle.split.2x1", "多模型对比", { $0.push(ComparisonPage(prompt: $0.inputViewBox.text)) }))
     if chat.quickButton.isHidden {
       options.append(("bolt", "快捷消息", { $0.quickMessages() }))
     }
-    if chat.draftButton.isHidden && chat.draftButton.isEnabled {
+    if !chat.provider.isImageModel && chat.draftButton.isHidden && chat.draftButton.isEnabled {
       options.append(("wand.and.stars", "回复草稿", { $0.generateDraft() }))
     }
     for i in stride(from: 0, to: options.count, by: 3) {

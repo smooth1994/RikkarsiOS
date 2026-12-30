@@ -137,7 +137,8 @@ final class ModelPicker: UIViewController, UITableViewDelegate, UITableViewDataS
     logo.snp.makeConstraints { $0.edges.equalToSuperview().inset(4) }
     let name = UI.label(options.displayName, 15, .medium, lines: 1)
     name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    let labels = UI.stack([name, options.badges()], spacing: 3)
+    let badges = p.isImageModel ? UI.stack([UI.badge("图片生成", color: Ink.primary), UIView()], axis: .horizontal) : options.badges()
+    let labels = UI.stack([name, badges], spacing: 3)
     labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
     let key = "favoriteModels." + p.id
     let saved = ChatPreferences.strings(key).contains(p.model)

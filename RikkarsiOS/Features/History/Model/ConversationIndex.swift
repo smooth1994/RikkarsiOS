@@ -51,3 +51,29 @@ extension AppDatabase: ConversationSource {
     return index
   }
 }
+
+extension ConversationIndex {
+  struct RecentSection {
+    let title: String
+    var rows: [ConversationRecord] = []
+  }
+
+  func recents(folder: String? = nil, draftsOnly: Bool = false, now: Date = Date(),
+               calendar: Calendar = .current, include: (ConversationRecord) -> Bool = { _ in true }) -> [RecentSection] {
+    let today = calendar.startOfDay(for: now)
+    var groups = [RecentSection]()
+    for item in visible(folder: folder, draftsOnly: draftsOnly) where include(item) {
+      let date = calendar.startOfDay(for: Date(timeIntervalSince1970: timestamp(item)))
+      let days = calendar.dateComponents([.day], from: date, to: today).day ?? 0
+      let title: String
+      if pinned.contains(item.id) { title = "置顶" }
+      else if days <= 0 { title = "今天" }
+      else if days == 1 { title = "昨天" }
+      else if days < 7 { title = "最近 7 天" }
+      else { title = "更早" }
+      if groups.last?.title != title { groups.append(RecentSection(title: title)) }
+      groups[groups.count - 1].rows.append(item)
+    }
+    return groups
+  }
+}

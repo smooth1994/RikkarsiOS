@@ -72,8 +72,8 @@ extension ChatViewController {
     if liveStreamingStartedAt != nil {
       let stack = UI.stack(spacing: 5)
       stack.addArrangedSubview(authorHeader(user: false, model: provider.model))
-      let status = UI.label("正在思考…", 14, color: Ink.onSurfaceVariant, lines: 0)
-      status.accessibilityLabel = "正在思考"
+      let status = UI.label(provider.isImageModel ? "正在生成图片…" : "正在思考…", 14, color: Ink.onSurfaceVariant, lines: 0)
+      status.accessibilityLabel = provider.isImageModel ? "正在生成图片" : "正在思考"
       let body = makeRichTextView(renderMessageBody(liveStreamingText), inset: .zero)
       body.isHidden = liveStreamingText.isEmpty
       stack.addArrangedSubview(status)
@@ -192,9 +192,10 @@ extension ChatViewController {
       row.addArrangedSubview(UI.stack([toggle, UIView()], axis: .horizontal))
       row.addArrangedSubview(text)
     }
+    let picture = item.role == "assistant" ? StoredChatPayload.decode(item.content) : nil
     let bubble = user || ChatPreferences.flag("chat.assistantBubble")
     let text = makeRichTextView(
-      renderMessageBody(item.content),
+      renderMessageBody(picture?.displayText ?? item.content),
       inset: bubble ? UIEdgeInsets(top: 9, left: 12, bottom: 9, right: 12) : .zero)
     text.accessibilityIdentifier = "message.body." + item.role
     if bubble {
@@ -211,6 +212,45 @@ extension ChatViewController {
         $0.width.lessThanOrEqualTo(wrap.snp.width).multipliedBy(0.9)
       }
       row.addArrangedSubview(wrap)
+    } else if let payload = picture, !payload.imageJPEGBase64.isEmpty {
+      row.addArrangedSubview(text)
+      for (index, encoded) in payload.imageJPEGBase64.enumerated() {
+        guard let data = Data(base64Encoded: encoded), let image = UIImage(data: data) else { continue }
+        let button = UIButton(type: .custom)
+        button.accessibilityIdentifier = "message.image.\(index)"
+        button.accessibilityLabel = "查看图片 \(index + 1)"
+        button.layer.cornerRadius = 18
+        button.layer.cornerCurve = .continuous
+        button.clipsToBounds = true
+        button.setImage(image, for: .normal)
+        button.imageView?.contentMode = .scaleAspectFill
+        button.addAction(UIAction { [weak self] _ in
+          if let files = payload.studioFiles, files.indices.contains(index),
+             let library = try? StudioLibrary(),
+             let original = library.entries.first(where: { !$0.deleted && $0.filename == files[index] }) {
+            self?.push(StudioPreview(file: library.url(original)))
+          } else {
+            self?.push(StudioPreview(preview: image))
+          }
+        }, for: .touchUpInside)
+        let wrap = UIView()
+        wrap.addSubview(button)
+        button.snp.makeConstraints {
+          $0.leading.top.bottom.equalToSuperview()
+          $0.width.lessThanOrEqualToSuperview()
+          $0.width.equalToSuperview().priority(998)
+          $0.height.equalTo(button.snp.width).multipliedBy(image.size.height / max(1, image.size.width))
+          $0.height.lessThanOrEqualTo(360)
+        }
+        row.addArrangedSubview(wrap)
+      }
+      let album = UI.pill("查看创作相册", symbol: "photo.on.rectangle") { [weak self] in
+        let page = ImageGenerationViewController()
+        page.showAlbum = true
+        self?.push(page)
+      }
+      album.accessibilityIdentifier = "message.album"
+      row.addArrangedSubview(UI.stack([album, UIView()], axis: .horizontal))
     } else if item.role == "assistant", RichReply.needsRender(item.content),
       StoredAgentToolCallsPayload.decode(item.content) == nil
     {
@@ -226,7 +266,7 @@ extension ChatViewController {
     } else {
       row.addArrangedSubview(text)
     }
-    if item.role == "assistant" {
+    if item.role == "assistant", picture == nil {
       for url in Self.videoLinks(item.content).prefix(5) {
         let play = UI.pill("播放视频 · " + (url.host ?? ""), symbol: "play.circle") { [weak self] in
           let screen = AVPlayerViewController()
@@ -262,11 +302,26 @@ extension ChatViewController {
       button.tintColor = Ink.onSurfaceVariant
       actions.addArrangedSubview(button)
     }
-    action("复制", "doc.on.doc") { UIPasteboard.general.string = $0.displayContent(item.content) }
+    let picture = item.role == "assistant" ? StoredChatPayload.decode(item.content) : nil
+    if let picture, !picture.imageJPEGBase64.isEmpty {
+      action("分享图片", "square.and.arrow.up") { chat in
+        let library = try? StudioLibrary()
+        let images: [Any] = picture.imageJPEGBase64.enumerated().compactMap { index, value -> Any? in
+          if let files = picture.studioFiles, files.indices.contains(index), let library,
+             let original = library.entries.first(where: { !$0.deleted && $0.filename == files[index] }) {
+            return library.url(original)
+          }
+          return Data(base64Encoded: value).flatMap { UIImage(data: $0) }
+        }
+        if !images.isEmpty { chat.share(images) }
+      }
+    } else {
+      action("复制", "doc.on.doc") { UIPasteboard.general.string = $0.displayContent(item.content) }
+    }
     if item.role != "tool" && StoredAgentToolCallsPayload.decode(item.content) == nil {
       action("重新生成", "arrow.clockwise") { $0.regenerate(item) }
     }
-    if item.role == "assistant" {
+    if item.role == "assistant", picture == nil {
       action("朗读", "speaker.wave.2") { chat in
         if chat.speechSynthesizer.isSpeaking {
           chat.speechSynthesizer.stopSpeaking(at: .immediate)
@@ -342,7 +397,7 @@ extension ChatViewController {
               if let original = StoredChatPayload.decode(item.content) {
                 let payload = StoredChatPayload(
                   format: original.format, text: updated, imageJPEGBase64: original.imageJPEGBase64,
-                  media: original.media)
+                  media: original.media, studioFiles: original.studioFiles)
                 guard let data = try? JSONEncoder().encode(payload) else { return }
                 message.content = String(decoding: data, as: UTF8.self)
               } else {
