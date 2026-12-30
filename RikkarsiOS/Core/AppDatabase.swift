@@ -99,6 +99,11 @@ final class AppDatabase {
         for provider in try providers() { try deleteProvider(id: provider.id) }
         if ProcessInfo.processInfo.arguments.contains("--unconfigured") { return }
         UserDefaults.standard.removeObject(forKey:"models.ui-test-provider")
+        UserDefaults.standard.removeObject(forKey: "images.model")
+        for name in UserDefaults.standard.dictionaryRepresentation().keys where
+            name.hasPrefix("images.route.ui-test-provider.") || name.hasPrefix("images.options.ui-test-provider.") {
+            UserDefaults.standard.removeObject(forKey: name)
+        }
         try save(ProviderRecord(
             id: "ui-test-provider",
             name: "UI Test Provider",
@@ -109,6 +114,11 @@ final class AppDatabase {
         if ProcessInfo.processInfo.arguments.contains("--image-model") {
             try save(ProviderRecord(id: "ui-test-provider", name: "Grok 生图", baseURL: "https://example.invalid/v1",
                                     model: "grok-imagine-image", createdAt: Date().timeIntervalSince1970))
+        }
+        if ProcessInfo.processInfo.arguments.contains("--wrong-channel") {
+            try save(ProviderRecord(id: "ui-test-provider", name: "神稳 AI", baseURL: "https://api.shenwenai.com",
+                                    model: "grok-imagine-image", createdAt: Date().timeIntervalSince1970))
+            UserDefaults.standard.set(["gpt-image-2", "gpt-4.1", "gpt-image-2.6-flare"], forKey: "models.ui-test-provider")
         }
         if ProcessInfo.processInfo.arguments.contains("--compare") {
             UserDefaults.standard.set(["deepseek-chat", "gpt-4.1", "qwen-plus"], forKey: "models.ui-test-provider")
@@ -124,6 +134,10 @@ final class AppDatabase {
             try append(MessageRecord(id:"sample-user",conversationID:thread.id,role:"user",content:"用一句话描写东京的春天。",createdAt:now + 2))
             let message = MessageRecord(id:"sample-reply",conversationID:thread.id,role:"assistant",content:"电车驶过目黑川时，窗外的樱花正一片片落在水面上。",createdAt:now + 3)
             try storeMessage(message,info:MessageInfo(model:provider.model,tokens:54))
+            if ProcessInfo.processInfo.arguments.contains("--long-prompt") {
+                let prompt = String(repeating: "一列海边列车驶过山谷，阳光照在树梢上。", count: 30)
+                try append(MessageRecord(id:"long-user", conversationID:thread.id, role:"user", content:prompt, createdAt:now + 4))
+            }
             if ProcessInfo.processInfo.arguments.contains("--library") {
                 let second = ConversationRecord(id: "sample-second", title: "京都旅行", providerID: provider.id, createdAt: now)
                 try save(second)

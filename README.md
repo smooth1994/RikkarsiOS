@@ -4,27 +4,38 @@ RikkaRs 是一款用 Swift 和 UIKit 开发的原生 AI 聊天客户端。你可
 
 **最低部署版本为 iOS 15.0**。编译和启动应用无需配置模型密钥。发送消息前，请先准备可用的模型服务、模型 ID 和服务要求的凭据。
 
-## 5.0.0 图像生成
+## 6.0.0 图像生成与模型通道
 
 ### 使用神稳 AI 生成图片
 
 1. 进入 **设置 → 提供商 → 添加提供商**，选择「神稳 AI」。根地址为 `https://api.shenwenai.com/v1`，协议为 OpenAI。已有提供商只填了 `https://api.shenwenai.com` 也可直接用。
-2. 在密钥栏填入对应通道的生图专用 Key。点「获取模型列表」，将有权限的模型设为当前模型并保存。Grok 生图可用的模型 ID 以服务返回为准，例如 `grok-imagine-image` 或 `grok-imagine-image-quality`。若同时使用文字聊天，建议单独添加文字服务。
+2. 在密钥栏填入对应通道的生图专用 Key。点「获取模型列表」，将有权限的模型设为当前模型并保存。GPT Image 与 Grok 生图使用不同通道。如果目录只有 GPT Image，请选 `gpt-image-2` 或目录中的完整 ID。若要使用 `grok-imagine-image`，需让该密钥的模型目录包含它。若同时使用文字聊天，建议单独添加文字服务。
 3. 在聊天页切换到上述模型，标题下方显示「图像生成」。点输入区的调节按钮选择画幅和张数，点完成，输入描述并发送。也可以在 **工具 → 图像创作** 里选择服务和模型。选中灵感卡只填入文字。
 4. 图片出现在聊天里时，点图查看、双击缩放。原图在 **图像创作 → 相册**，可分享、收藏或用作参考图。移除会话不会同步清除创作相册。聊天备份只含聊天内的预览图，重要原图请另行保存。
 
-遇到 `API_KEY_CAPABILITY_NOT_ENABLED` 时，核对 Key 通道和模型 ID。生图 Key 不能用来请求普通文字聊天。V5 对已识别图像模型的「测试连接」只检查模型目录，不实际生图。详情见[服务商接入说明](https://shenwenai.com/docs/image-generation)。
+V6 向神稳 AI 生图前会先查询同一服务的 `/v1/models`，只提交匹配密钥通道的模型。若目录不匹配，聊天页保留本轮消息，点「换用」或「其他模型」后核对参数，再点「生成」。创作页会保留输入内容，按发送按钮才生成。可在提供商设置中永久修改默认模型。生图 Key 无法请求普通文字聊天。对已识别图像模型的「测试连接」只检查模型目录，不实际生图。详情见[服务商接入说明](https://shenwenai.com/docs/image-generation)。
 
 ### 其他图像服务
 
-在 **设置 → 模型设置 → 图像模型** 中单独选择图像模型。创作页支持自定义 ID，聊天页按已知的模型 ID 识别图像能力。聊天输入框的加号可将当前文字、图片复制到图像创作页，不会自动提交。
+在 **设置 → 模型设置 → 图像模型** 中选择图像模型，或从输入框左下角的加号将草稿带入创作页。聊天模型列表支持按「全部」「聊天」「图片生成」筛选。长按任一非 Claude 模型，选择「生图接口」，可将自定义 ID 用作生图模型。也可从创作页的「生成设置」切换接口。接口选择会立即按提供商和模型 ID 保存，选择「自动识别」可清除覆盖。模型名称不含生图标识的自定义别名需要手动指定。
 
-| 类型 | 请求方式 | 可用选项 |
+| 接口 | 主要调用方式 | 选择说明 |
 | --- | --- | --- |
-| OpenAI Images 兼容 | `images/generations`，有参考图时用 `images/edits` | 常用比例、自定义尺寸、张数、质量和风格 |
-| Grok Imagine | Images 路径及 `aspect_ratio` | 画幅、张数、单张参考图 |
-| Google Gemini 图像模型 | `models/{模型 ID}:generateContent` | 画幅、参考图 |
-| OpenRouter 官方地址的图像模型 | `chat/completions` 和 `modalities` | 画幅、参考图 |
+| OpenAI Images | `images/generations`，参考图使用 `images/edits` | GPT Image 与兼容中转。可按模型设置尺寸和张数 |
+| Grok Imagine | Images 路径，JSON 中使用 `aspect_ratio` | 支持一张参考图，神稳需对应的 Grok 密钥 |
+| Gemini 原生 | `models/{模型 ID}:generateContent` | Google 协议，支持参考图和画幅 |
+| Google Imagen | `models/{模型 ID}:predict` | Google 协议，使用 `instances` 与 `parameters` |
+| OpenRouter | `chat/completions` 与 `modalities` | 自动识别官方域名，区分图片输出与图文输出 |
+| 聊天接口生图 | `chat/completions` | 手动选择，用于以图片链接、Markdown 图片或数据 URL 返回结果的中转 |
+| OpenAI Responses | `responses` 与 `image_generation` 工具 | 手动选择，模型 ID 填支持该工具的主模型 |
+| 火山方舟 Seedream | `images/generations` | 支持文生图与 JSON 参考图。自定义接入点 ID 可手动指定 |
+| 硅基流动 | `images/generations` | 使用 `image_size` 和 `batch_size` |
+| 百炼 Qwen Image | `api/v1/services/aigc/multimodal-generation/generation` | 同步多模态接口，自动适配百炼预设的兼容根地址 |
+| 智谱 CogView | `images/generations` | 使用 CogView 支持的常见尺寸 |
+
+同名模型在不同中转上可能使用不同协议。先核对服务文档和模型目录，必要时手动选接口。各接口均使用该提供商配置的认证方式。以上为客户端已实现的请求格式，具体模型是否开放、是否支持参考图及尺寸由服务端决定。仅返回异步任务编号、需要轮询或回调的接口暂未接入。客户端不会在失败后自动改换模型或向其他提供商重发。
+
+「月下行舟」为本次通过神稳 AI 的 GPT Image 2 生成的示例插画，随 App 本地提供。点灵感卡只会填入描述。聊天结果点「继续创作」可将第一张图带入创作页，打开原图可查看实际像素。神稳 AI 的附加字段传输中断时，客户端会尝试读取已经完整返回且可解码的图片。
 
 每次生图只发送当前描述、参考图及服务配置，不带聊天历史、记忆或工具。默认请求一张，多张请在生成设置里选择。服务实际支持的张数、比例、参考图和费用由提供商决定。取消会停止本机等待，服务商可能已开始处理并计费。
 
@@ -140,7 +151,7 @@ xcodebuild -workspace RikkarsiOS.xcworkspace \
   -only-testing:RikkarsiOSTests test
 ```
 
-最低部署版本与实际测试系统需要分开看。当前已在 iOS 18.1 模拟器上通过单元测试。iOS 15 真机仍需重点验证扫码、语音授权、日历读写和聊天弹窗。
+最低部署版本与实际测试系统需要分开看。开发时使用 iOS 18.1 和 iOS 26.5 模拟器验证。iOS 15 真机仍需重点验证扫码、语音授权、日历读写和聊天弹窗。
 
 ## 常见问题
 

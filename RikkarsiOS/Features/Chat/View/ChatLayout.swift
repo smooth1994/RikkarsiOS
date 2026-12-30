@@ -142,7 +142,7 @@ extension ChatViewController {
       if self.provider.isImageModel {
         self.presentImageOptions(self.provider) { [weak self] in
           self?.imageRequestID = UUID().uuidString
-          self?.refreshHeader()
+          self?.renderSavedMessages()
         }
       } else { self.toggleWebSearch() }
     }
@@ -226,7 +226,7 @@ extension ChatViewController {
     let options = ImageOptions.current(provider)
     inputPlaceholder.text = image ? "描述你想生成的图片…" : "有什么想问的？"
     if image {
-      let size = options.customSize.isEmpty ? options.ratio : options.customSize
+      let size = provider.imageAPI == .chat ? "跟随描述" : options.customSize.isEmpty ? options.ratio : options.customSize
       subtitleLabel.text = "图像生成 · " + size + " · " + String(options.count) + " 张"
     }
     searchButton.setImage(UI.icon(image ? "slider.horizontal.3" : "globe", 18), for: .normal)
@@ -296,8 +296,8 @@ extension ChatViewController {
       processing: isProcessingAttachments, queued: !queue.isEmpty, hasReply: hasReply, drafting: draftTask != nil)
     queueButton.isHidden = !controls.canEnqueue
     sendButton.isEnabled = controls.canSend
-    sendButton.accessibilityLabel = generating ? "停止生成" : "发送"
-    sendButton.setImage(UI.icon(generating ? "stop.fill" : "arrow.up", 17), for: .normal)
+    sendButton.accessibilityLabel = generating ? "停止生成" : provider.isImageModel ? "生成图片" : "发送"
+    sendButton.setImage(UI.icon(generating ? "stop.fill" : provider.isImageModel ? "sparkles" : "arrow.up", 17), for: .normal)
     sendButton.backgroundColor =
       generating
       ? Ink.errorContainer : sendButton.isEnabled ? Ink.primary : Ink.primaryContainer
@@ -438,19 +438,27 @@ extension ChatViewController {
     guard !busy, queue.isEmpty else { return }
     let picker = ModelPicker(current: provider) { [weak self] selected in
       guard let self else { return }
-      do {
-        ChatPreferences.rememberModel(selected)
-        self.provider = selected
-        self.imageRequestID = UUID().uuidString
-        self.conversation.providerID = selected.id
-        self.conversation.selectedModel = selected.model
-        if self.isPersisted { try AppDatabase.shared.save(self.conversation) }
-        if self.cachedMessages.isEmpty { self.renderSavedMessages() }
-        else { self.refreshHeader() }
-      } catch { self.showError(error.localizedDescription) }
+      self.useModel(selected)
     }
     picker.configure = { [weak self] in self?.push(ProviderSettingsViewController()) }
     present(picker, animated: true)
+  }
+
+  func useModel(_ selected: ProviderRecord, recovering: Bool = false) {
+    guard !busy else { return }
+    do {
+      var updated = conversation
+      updated.providerID = selected.id
+      updated.selectedModel = selected.model
+      if isPersisted { try AppDatabase.shared.save(updated) }
+      if recovering { ImageOptions.carrySelection(from: provider, to: selected) }
+      ChatPreferences.rememberModel(selected)
+      provider = selected
+      imageRequestID = UUID().uuidString
+      conversation = updated
+      if !recovering { imageIssue = nil }
+      renderSavedMessages()
+    } catch { showError(error.localizedDescription) }
   }
 
   func pickReasoning() {

@@ -6,8 +6,30 @@ extension ChatViewController: WelcomeView {
     let column = UI.stack(spacing: 10)
     column.accessibilityIdentifier = "welcome"
     let compact = view.bounds.height < 750
+    if provider.isImageModel {
+      let top = welcomeHeader("创作灵感", "创作相册", "photo.stack", "welcome.album") { [weak self] in
+        let page = ImageGenerationViewController()
+        page.showAlbum = true
+        self?.push(page)
+      }
+      column.addArrangedSubview(top)
+      let use: (String) -> Void = { [weak self] prompt in
+        guard let self else { return }
+        self.inputViewBox.insertText(prompt)
+        self.textViewDidChange(self.inputViewBox)
+      }
+      column.addArrangedSubview(StudioIdeas.featured(use))
+      column.addArrangedSubview(StudioIdeas.cards(use))
+      column.addArrangedSubview(UI.group([UI.row("paintpalette", "图像创作",
+        detail: "只发送本轮描述与参考图，可能按张计费", tint: Ink.primary, id: "welcome.studio") { [weak self] in
+          self?.studio(copyDraft: true)
+        }]))
+      messageStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+      messageStack.addArrangedSubview(column)
+      return
+    }
     let hero = WelcomeMark(compact: compact)
-    let greeting = UI.label(provider.isImageModel ? "想画点什么？" : state.greeting + "，今天想聊什么？", 24, .bold)
+    let greeting = UI.label(state.greeting + "，今天想聊什么？", 24, .bold)
     greeting.adjustsFontSizeToFitWidth = true
     greeting.minimumScaleFactor = 0.78
     greeting.textAlignment = .center
@@ -15,16 +37,6 @@ extension ChatViewController: WelcomeView {
     column.addArrangedSubview(hero)
     column.addArrangedSubview(greeting)
     column.setCustomSpacing(compact ? 10 : 19, after: greeting)
-    if provider.isImageModel {
-      let explain = UI.label("只发送本次描述和参考图，生成可能按张计费", 13, color: Ink.onSurfaceVariant, lines: 0)
-      explain.textAlignment = .center
-      column.addArrangedSubview(explain)
-      column.addArrangedSubview(StudioIdeas.cards { [weak self] prompt in self?.inputViewBox.insertText(prompt) })
-      column.addArrangedSubview(UI.group([UI.row("photo.stack", "图像创作", detail: "调整画幅、查看相册与收藏", tint: Ink.primary) { [weak self] in self?.studio(copyDraft: true) }]))
-      messageStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-      messageStack.addArrangedSubview(column)
-      return
-    }
     if state.needsSetup {
       let setup = UI.row("plus", "连接模型", detail: "添加提供商，开始第一次对话", tint: Ink.primary,
                          id: "welcome.setup") { [weak self] in self?.push(ProviderSettingsViewController()) }
@@ -65,12 +77,28 @@ extension ChatViewController: WelcomeView {
       column.addArrangedSubview(row)
     }
     if !state.needsSetup {
-      let compare = UI.row("rectangle.split.2x1", "多模型对比", tint: Ink.primary,
-                           id: "welcome.compare", arrow: "arrow.up.right") { [weak self] in
+      func shortcut(_ name: String, _ id: String, _ icon: String, _ color: UIColor, action: @escaping () -> Void) -> UIButton {
+        let button = UI.pill(name, symbol: icon, action: action)
+        button.configuration?.background.strokeWidth = 0
+        button.configuration?.background.cornerRadius = 18
+        button.configuration?.image = UI.icon(icon, 17)
+        button.configuration?.imageColorTransformer = UIConfigurationColorTransformer { _ in color }
+        button.configuration?.imagePadding = 9
+        button.configuration?.baseForegroundColor = Ink.onSurface
+        button.configuration?.contentInsets = .init(top: 14, leading: 4, bottom: 14, trailing: 4)
+        button.accessibilityIdentifier = id
+        return button
+      }
+      let compare = shortcut("多模型对比", "welcome.compare", "rectangle.split.2x1", Ink.primary) { [weak self] in
         guard let self else { return }
         self.push(ComparisonPage(prompt: self.inputViewBox.text))
       }
-      column.addArrangedSubview(UI.group([compare]))
+      let studio = shortcut("图像创作", "welcome.studio", "paintpalette", .systemPink) {
+        [weak self] in self?.studio(copyDraft: true)
+      }
+      let shortcuts = UI.stack([studio, compare], axis: .horizontal, spacing: 10)
+      shortcuts.distribution = .fillEqually
+      column.addArrangedSubview(shortcuts)
     }
     if !state.recent.isEmpty {
       column.addArrangedSubview(welcomeHeader("继续聊天", "全部历史", "chevron.right", "welcome.history") {

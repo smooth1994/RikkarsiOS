@@ -18,6 +18,8 @@ struct ProviderPreset {
     .init(name: "智谱 AI", root: "https://open.bigmodel.cn/api/paas/v4", api: .openAI),
     .init(name: "月之暗面", root: "https://api.moonshot.cn/v1", api: .openAI),
     .init(name: "硅基流动", root: "https://api.siliconflow.cn/v1", api: .openAI),
+    .init(name: "xAI · Grok", root: "https://api.x.ai/v1", api: .openAI),
+    .init(name: "火山方舟", root: "https://ark.cn-beijing.volces.com/api/v3", api: .openAI),
     .init(name: "OpenRouter", root: "https://openrouter.ai/api/v1", api: .openAI)
   ]
 }

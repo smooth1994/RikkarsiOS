@@ -696,7 +696,7 @@ final class ProviderEditorViewController: UIViewController {
             guard let self else { return }
             do {
                 let (headers, extra) = try parameters()
-                let record = ProviderRecord(id: "", name: "", baseURL: root, model: modelID, createdAt: 0, apiType: api.rawValue)
+                let record = ProviderRecord(id: provider?.id ?? draftProviderID, name: "", baseURL: root, model: modelID, createdAt: 0, apiType: api.rawValue)
                 if !catalog && record.isImageModel {
                     let request = try ProviderCheck.request(api: api, root: root, key: key, headers: headers, model: nil, extra: [:])
                     send(request, catalog: true, imageModel: modelID)
@@ -730,7 +730,26 @@ final class ProviderEditorViewController: UIViewController {
                 status.isHidden = false
                 status.text = catalog ? "获取到 \(models.count) 个模型" : "连接成功，已收到模型响应。"
                 if let imageModel {
-                    status.text = models.contains(imageModel) ? "目录中有该图像模型。未实际生图，请在图像创作中验证。" : "目录中未找到该图像模型，请核对模型 ID 和生图权限。"
+                    self.catalog = models
+                    let record = ProviderRecord(id: provider?.id ?? draftProviderID, name: "", baseURL: root,
+                        model: imageModel, createdAt: 0, apiType: api.rawValue)
+                    if let issue = ImageChannelIssue.mismatch(record, catalog: models), record.isShenwen {
+                        status.text = issue.detail
+                        if !issue.choices.isEmpty {
+                            let menu = UIAlertController(title: "选择可用的图像模型", message: issue.detail, preferredStyle: .actionSheet)
+                            for id in issue.choices {
+                                menu.addAction(UIAlertAction(title: id, style: .default) { [weak self] _ in
+                                    self?.modelField.text = id
+                                    self?.status.text = "已选 \(id)，保存后生效。未实际生图。"
+                                })
+                            }
+                            menu.addAction(UIAlertAction(title: "取消", style: .cancel))
+                            anchor(menu, check)
+                            present(menu, animated: true)
+                        }
+                    } else {
+                        status.text = models.contains(imageModel) ? "目录中有该图像模型。未实际生图，请在图像创作中验证。" : "目录中未找到该图像模型，请核对模型 ID 和生图权限。"
+                    }
                 } else if catalog { presentModelChoices(models) }
             } catch {
                 guard let self, !Task.isCancelled else { return }

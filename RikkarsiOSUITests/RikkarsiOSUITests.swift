@@ -617,3 +617,92 @@ extension RikkarsiOSUITests {
         capture(app, "Grok image studio")
     }
 }
+
+extension RikkarsiOSUITests {
+    @MainActor func testImageChannelCorrectionKeepsTurnAndRequiresExplicitSend() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--wrong-channel"]
+        app.launch()
+        let featured = app.buttons["studio.featured"]
+        XCTAssertTrue(featured.waitForExistence(timeout: 8))
+        featured.tap()
+        app.buttons["chat.send"].tap()
+        let change = app.buttons["channel.switch"]
+        XCTAssertTrue(change.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["模型与密钥不匹配"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        capture(app, "Channel recovery")
+        change.tap()
+        let generate = app.buttons["channel.generate"]
+        XCTAssertTrue(generate.waitForExistence(timeout: 5))
+        XCTAssertTrue((app.buttons["chat.model"].value as? String)?.contains("gpt-image-2") == true)
+        XCTAssertFalse(app.buttons["message.image.0"].exists)
+        generate.tap()
+        XCTAssertTrue(app.buttons["message.remix"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.textViews.matching(identifier: "message.body.user").count, 1)
+        XCTAssertTrue(app.tabBars.buttons["对话"].exists)
+        capture(app, "Recovered image")
+        app.buttons["message.remix"].tap()
+        XCTAssertTrue(app.buttons["移除参考图 1"].waitForExistence(timeout: 6))
+    }
+
+    @MainActor func testStudioChannelCorrectionAndRouting() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--wrong-channel"]
+        app.launch()
+        let open = app.buttons["welcome.studio"]
+        XCTAssertTrue(open.waitForExistence(timeout: 6))
+        if !open.isHittable { app.swipeUp() }
+        open.tap()
+        app.buttons["studio.featured"].tap()
+        let prompt = app.textViews["studio.prompt"]
+        let original = prompt.value as? String
+        app.buttons["studio.send"].tap()
+        XCTAssertTrue(app.buttons["channel.switch"].waitForExistence(timeout: 6))
+        app.buttons["channel.switch"].tap()
+        XCTAssertEqual(prompt.value as? String, original)
+        XCTAssertTrue(app.buttons["studio.send"].isEnabled)
+        app.buttons["studio.settings"].tap()
+        let route = app.buttons["studio.route"]
+        XCTAssertTrue(route.waitForExistence(timeout: 5))
+        route.tap()
+        capture(app, "Image channels")
+        app.buttons["OpenAI Images"].firstMatch.tap()
+        app.buttons["studio.settings.done"].tap()
+        app.buttons["studio.send"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'studio.result.'")).firstMatch.waitForExistence(timeout: 15))
+    }
+
+    @MainActor func testModelTypeFilter() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--wrong-channel"]
+        app.launch()
+        app.buttons["chat.model"].tap()
+        let scope = app.segmentedControls["models.scope"]
+        scope.buttons["图片生成"].tap()
+        XCTAssertTrue(app.cells["model.gpt-image-2"].exists)
+        XCTAssertFalse(app.cells["model.gpt-4.1"].exists)
+        capture(app, "Image filter")
+        scope.buttons["聊天"].tap()
+        XCTAssertFalse(app.cells["model.gpt-image-2"].exists)
+        app.cells["model.gpt-4.1"].tap()
+        XCTAssertTrue(app.buttons["chat.search"].waitForExistence(timeout: 5))
+    }
+}
+
+extension RikkarsiOSUITests {
+    @MainActor func testLongPromptExpandsAndCollapses() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--sample-thread", "--long-prompt"]
+        app.launch()
+        let toggle = app.buttons["message.expand"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        let message = app.textViews.matching(identifier: "message.body.user").element(boundBy: 1)
+        let height = message.frame.height
+        toggle.tap()
+        XCTAssertGreaterThan(message.frame.height, height)
+        if !toggle.isHittable { app.swipeUp() }
+        toggle.tap()
+        XCTAssertEqual(message.frame.height, height, accuracy: 2)
+    }
+}

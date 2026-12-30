@@ -51,7 +51,7 @@ final class ImageModelPage: MaterialPage {
         option.model = id
         let selected = chosen?.id == p.id && chosen?.model == id
         return UI.row(
-          "photo", id, tint: Ink.primary, id: "studio.model." + id,
+          "photo", id, detail: option.imageAPI.title, tint: Ink.primary, id: "studio.model." + id,
           arrow: selected ? "checkmark" : "chevron.right"
         ) {
           [weak self] in self?.select(option)
@@ -61,7 +61,7 @@ final class ImageModelPage: MaterialPage {
         UI.row("plus", "手动填写模型 ID", tint: Ink.primary, id: "studio.custom." + p.id) { [weak self] in
           let example =
             p.api == .google
-            ? "gemini-2.5-flash-image" : p.isShenwen ? "grok-imagine-image" : "gpt-image-1"
+            ? "gemini-2.5-flash-image" : p.isShenwen ? "gpt-image-2" : "gpt-image-1"
           self?.ask("图像模型 ID", hint: example) { [weak self] name in
             let id = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !id.isEmpty else { return }
@@ -84,12 +84,13 @@ final class ImageModelPage: MaterialPage {
       ]))
     add(
       UI.label(
-        "支持 OpenAI Images、Grok Imagine、Google Gemini 和 OpenRouter 图像模型。使用神稳 AI 时，请选择专用生图 Key 对应的模型。",
+        "可在生成设置中指定生图接口。使用神稳 AI 时，GPT Image 与 Grok Imagine 需使用各自通道的密钥。",
         14, color: Ink.onSurfaceVariant, lines: 0))
   }
 
   private func select(_ option: ProviderRecord) {
     StudioModels.select(option)
+    ChatPreferences.rememberModel(option)
     onSelect?(option)
     navigationController?.popViewController(animated: true)
   }
@@ -139,20 +140,39 @@ private final class ImageSettingsSheet: MaterialPage {
       self?.reload()
     }
     add(UI.stack([UI.label("生成设置", 21, .bold), UIView(), reset, done], axis: .horizontal))
-    section("画幅")
-    let choices = UI.stack(axis: .horizontal)
-    for ratio in ImageOptions.ratios(model) {
-      let button = UI.pill(ratio, selected: options.customSize.isEmpty && options.ratio == ratio) {
-        [weak self] in
-        self?.options.customSize = ""
-        self?.options.ratio = ratio
-        self?.reload()
-      }
-      button.accessibilityIdentifier = "settings.ratio." + ratio
-      choices.addArrangedSubview(button)
+    let route = UI.row(
+      "arrow.triangle.branch", "生图接口",
+      detail: (model.routeOverride == nil ? "自动 · " : "") + model.imageAPI.title,
+      tint: Ink.primary, id: "studio.route", arrow: "chevron.down"
+    ) {}
+    route.showsMenuAsPrimaryAction = true
+    route.menu = ImageAPI.menu(selected: model.routeOverride) { [weak self] route in
+      guard let self else { return }
+      self.model.setImageRoute(route)
+      self.options = .current(self.model)
+      self.changed()
+      self.reload()
     }
-    add(UI.horizontalScroll(choices, height: 44))
-    if model.imageAPI == .images {
+    add(UI.group([route]))
+    if ImageOptions.ratios(model).count > 1 {
+      section("画幅")
+      let choices = UI.stack(axis: .horizontal)
+      for ratio in ImageOptions.ratios(model) {
+        let button = UI.pill(ratio, selected: options.customSize.isEmpty && options.ratio == ratio)
+        {
+          [weak self] in
+          self?.options.customSize = ""
+          self?.options.ratio = ratio
+          self?.reload()
+        }
+        button.accessibilityIdentifier = "settings.ratio." + ratio
+        choices.addArrangedSubview(button)
+      }
+      add(UI.horizontalScroll(choices, height: 44))
+    }
+    if model.imageAPI == .images && !model.imageID.hasPrefix("dall-e-")
+      && !model.imageID.hasPrefix("grok-2-image")
+    {
       add(
         UI.row("aspectratio", "自定义尺寸", detail: options.size, tint: Ink.primary) { [weak self] in
           self?.ask("尺寸", value: self?.options.size ?? "", hint: "1024x1024") { value in
@@ -170,7 +190,7 @@ private final class ImageSettingsSheet: MaterialPage {
           }
         })
     }
-    if model.imageAPI == .images || model.imageAPI == .grok {
+    if model.maxImages > 1 {
       section("张数")
       let count = UISegmentedControl(items: ["1", "2", "3", "4"])
       UI.styleSegments(count)
@@ -181,7 +201,7 @@ private final class ImageSettingsSheet: MaterialPage {
         }, for: .valueChanged)
       add(count)
     }
-    if model.imageAPI == .images {
+    if model.imageAPI == .images && !model.isShenwen {
       section("高级设置")
       func field(_ label: String, _ key: WritableKeyPath<ImageOptions, String>, _ hint: String)
         -> UIButton
@@ -200,6 +220,7 @@ private final class ImageSettingsSheet: MaterialPage {
     }
     add(
       UI.label(
-        "设置仅用于 \(model.model)。生成图片可能按张计费，支持的参数以服务商为准。", 13, color: Ink.onSurfaceVariant, lines: 0))
+        "接口切换后立即生效，其他设置点完成保存。仅用于 \(model.model)，实际支持的参数与费用以服务商为准。", 13, color: Ink.onSurfaceVariant,
+        lines: 0))
   }
 }

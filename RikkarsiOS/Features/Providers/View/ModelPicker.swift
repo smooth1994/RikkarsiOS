@@ -9,6 +9,7 @@ final class ModelPicker: UIViewController, UITableViewDelegate, UITableViewDataS
   var filterID: String?
   private var groups: [(String, [ProviderRecord])] = []
   private var tag: String?
+  private let scope = UISegmentedControl(items: ["全部", "聊天", "图片生成"])
   private var collapsed: Set<String> = []
   private let list = UITableView(frame: .zero, style: .plain)
   private lazy var field = UI.search("模型或提供商", target: self, action: #selector(reload))
@@ -42,7 +43,13 @@ final class ModelPicker: UIViewController, UITableViewDelegate, UITableViewDataS
     }
     let header = UI.stack([field, settings], axis: .horizontal)
     let labels = UI.horizontalScroll(tags)
-    let column = UI.stack([header, labels, list])
+    UI.styleSegments(scope)
+    scope.accessibilityIdentifier = "models.scope"
+    scope.selectedSegmentIndex = 0
+    scope.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
+    let hint = UI.label("长按模型可指定生图接口", 12, color: Ink.onSurfaceVariant)
+    hint.textAlignment = .center
+    let column = UI.stack([header, scope, labels, list, hint])
     view.addSubview(column)
     column.snp.makeConstraints {
       $0.top.equalTo(view.safeAreaLayoutGuide).offset(24)
@@ -71,6 +78,8 @@ final class ModelPicker: UIViewController, UITableViewDelegate, UITableViewDataS
       let rows = ChatPreferences.models(p).compactMap { id -> ProviderRecord? in
         var item = p
         item.model = id
+        if scope.selectedSegmentIndex == 1 && item.isImageModel { return nil }
+        if scope.selectedSegmentIndex == 2 && !item.isImageModel { return nil }
         guard
           query.isEmpty
             || (p.name + " " + id + " " + ModelCapabilities.load(item).displayName)
@@ -88,7 +97,7 @@ final class ModelPicker: UIViewController, UITableViewDelegate, UITableViewDataS
     list.backgroundView = nil
     if groups.isEmpty {
       let button = UIButton(type: .system)
-      button.setTitle(query.isEmpty ? "没有可用AI提供商, 请在设置添加" : "未找到模型", for: .normal)
+      button.setTitle(query.isEmpty ? "暂无可用模型 · 配置提供商" : "未找到模型", for: .normal)
       button.addAction(
         UIAction { [weak self] _ in
           guard let self else { return }
@@ -137,7 +146,9 @@ final class ModelPicker: UIViewController, UITableViewDelegate, UITableViewDataS
     logo.snp.makeConstraints { $0.edges.equalToSuperview().inset(4) }
     let name = UI.label(options.displayName, 15, .medium, lines: 1)
     name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    let badges = p.isImageModel ? UI.stack([UI.badge("图片生成", color: Ink.primary), UIView()], axis: .horizontal) : options.badges()
+    let badges = p.isImageModel
+      ? UI.stack([UI.badge("生图", color: Ink.primary), UI.label(p.imageAPI.title, 12, color: Ink.onSurfaceVariant), UIView()], axis: .horizontal)
+      : options.badges()
     let labels = UI.stack([name, badges], spacing: 3)
     labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
     let key = "favoriteModels." + p.id
@@ -176,9 +187,16 @@ final class ModelPicker: UIViewController, UITableViewDelegate, UITableViewDataS
           Task { @MainActor in self?.reload() }
         }
       }
+      var routes: [UIMenuElement] = []
+      if item.api != .claude {
+        routes.append(ImageAPI.menu(selected: item.routeOverride) { [weak self] route in
+          item.setImageRoute(route)
+          self?.reload()
+        })
+      }
       return UIMenu(
         title: item.model,
-        children: [
+        children: routes + [
           UIAction(title: "显示名称", image: UI.icon("pencil")) { _ in
             self?.ask("模型显示名称", value: options.displayName) { text in
               var updated = options

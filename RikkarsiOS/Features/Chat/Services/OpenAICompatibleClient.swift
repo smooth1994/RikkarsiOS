@@ -403,12 +403,21 @@ struct OpenAICompatibleClient {
 #if DEBUG
 // Used only by launches with the UI test flag. No outbound connection is made.
 final class ChatFixtureProtocol: URLProtocol {
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "example.invalid" }
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == "example.invalid" || request.url?.host == "api.shenwenai.com"
+    }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         guard let url = request.url else { return }
+        if url.path == "/v1/models" {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(#"{"data":[{"id":"gpt-image-2"},{"id":"gpt-image-2.6-flare"}]}"#.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         if url.path == "/v1/images/generations" || url.path == "/v1/images/edits" {
-            let image = UIImage(named: "StudioIdea1")?.pngData()?.base64EncodedString() ?? ""
+            let image = UIImage(named: url.host == "api.shenwenai.com" ? "StudioMoon" : "StudioIdea1")?.jpegData(compressionQuality: 0.85)?.base64EncodedString() ?? ""
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(#"{"data":[{"b64_json":"\#(image)"}]}"#.utf8))

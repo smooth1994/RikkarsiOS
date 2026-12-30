@@ -111,11 +111,17 @@ extension ChatViewController {
 
     @objc func retryLastRequest() {
         guard lastRequestFailed, sendingTask == nil else { return }
+        if let target = failedRegeneration {
+            guard let current = cachedMessages.first(where: { $0.id == target.id }) else { return }
+            waitingForRegeneration = current
+        }
         startConversationRequest(retry: true)
     }
 
     func startConversationRequest(normalSend:Bool = false, retry: Bool = false) {
         guard !busy, requireProvider() else { return }
+        imageIssue = nil
+        failedRegeneration = nil
         if !retry { imageRequestID = UUID().uuidString }
         suggestionTask?.cancel()
         suggestions = []
@@ -265,8 +271,23 @@ extension ChatViewController {
                     try? AppDatabase.shared.append(MessageRecord(id: UUID().uuidString, conversationID: self.conversation.id, role: "assistant", content: content, createdAt: Date().timeIntervalSince1970))
                 }
                 guard !cancelled else { return }
-                self.lastRequestFailed = true
-                self.showRequestError(error)
+                self.failedRegeneration = self.waitingForRegeneration
+                if let issue = error as? ImageChannelIssue {
+                    self.imageIssue = issue
+                } else if case let OpenAICompatibleClient.ClientError.httpStatus(status, detail) = error,
+                          status == 401 || status == 403 {
+                    let permission = status == 403 && detail.contains("API_KEY_CAPABILITY_NOT_ENABLED")
+                    if permission && self.provider.isShenwen,
+                       let issue = try? await ImageService.channelIssue(for: self.provider) {
+                        self.imageIssue = issue
+                    } else {
+                        self.imageIssue = ImageChannelIssue(model: self.provider.model, choices: [],
+                            detail: permission ? "这把密钥不支持聊天。请切换到匹配的生图模型，或检查密钥通道。" : "服务拒绝了请求，请检查密钥和模型权限。")
+                    }
+                } else {
+                    self.lastRequestFailed = true
+                    self.showRequestError(error)
+                }
             }
         }
         renderSavedMessages()

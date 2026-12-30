@@ -27,6 +27,9 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     var pendingImages: [Data] = []
     var pendingMedia: [InlineMedia] = []
     var isProcessingAttachments = false
+    var imageIssue: ImageChannelIssue?
+    var failedRegeneration: MessageRecord?
+    var expandedMessages: Set<String> = []
     var imageRequestID = UUID().uuidString
     var sendingTask: Task<Void, Never>?
     var compressionTask: Task<Void, Never>?

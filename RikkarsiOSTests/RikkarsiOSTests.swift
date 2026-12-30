@@ -59,7 +59,7 @@ final class RikkarsiOSTests: XCTestCase {
     }
 
     @MainActor func testPresetRequests() throws {
-        XCTAssertEqual(Set(ProviderPreset.options.map(\.root)).count, 10)
+        XCTAssertEqual(Set(ProviderPreset.options.map(\.root)).count, 12)
         for preset in ProviderPreset.options {
             let request = try ProviderCheck.request(api: preset.api, root: preset.root, key: "", headers: ["X-Project": "demo"], model: "example", extra: ["custom": 7])
             XCTAssertEqual(request.url?.scheme, "https")
@@ -1313,5 +1313,130 @@ extension RikkarsiOSTests {
         let saved = try StudioLibrary(root: root)
         XCTAssertEqual(Set(saved.entries.map(\.prompt)), Set(["studio", "chat"]))
         XCTAssertEqual(saved.entries.first { $0.favorite }?.prompt, "studio")
+    }
+}
+
+extension RikkarsiOSTests {
+    @MainActor func testImageChannelCatalogIsScopedToTheKey() throws {
+        var p = ProviderRecord(id: UUID().uuidString, name: "神稳 AI", baseURL:"https://api.shenwenai.com", model:"grok-imagine-image", createdAt:0)
+        let catalog = ["gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"]
+        let mismatch = try XCTUnwrap(ImageChannelIssue.mismatch(p, catalog: catalog + ["gpt-4.1"]))
+        XCTAssertEqual(mismatch.choices, catalog)
+        XCTAssertTrue(mismatch.detail.contains(p.model))
+        XCTAssertTrue(try XCTUnwrap(ImageChannelIssue.mismatch(p, catalog: ["deepseek-chat"])).choices.isEmpty)
+        p.model = catalog[0]
+        XCTAssertNil(ImageChannelIssue.mismatch(p, catalog: catalog))
+        let request = try ImageService.request(provider: p, prompt: "red sail", options: .init(ratio:"9:16", count:3),
+            key: "fixture", extra: ["messages": ["old"], "max_tokens": 300, "tools": [1], "temperature": 0.5], requestID:"one")
+        XCTAssertEqual(request.url?.absoluteString, "https://api.shenwenai.com/v1/images/generations")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? JSONObject)
+        XCTAssertEqual(body["n"] as? Int, 3)
+        XCTAssertEqual(body["size"] as? String, "1152x2048")
+        XCTAssertEqual(Set(body.keys), ["n", "size", "model", "prompt"])
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Idempotency-Key"), "one")
+    }
+
+    @MainActor func testImageWireFormatsAndLimits() throws {
+        let examples: [(String, String, ImageAPI, String, String, String)] = [
+          ("api.x.ai/v1","grok-imagine-image",.grok,"/v1/images/generations","aspect_ratio","9:16"),
+          ("api.siliconflow.cn/v1","black-forest-labs/FLUX.1-schnell",.silicon,"/v1/images/generations","image_size","720x1280"),
+          ("ark.cn-beijing.volces.com/api/v3","doubao-seedream-4-5-251128",.seedream,"/api/v3/images/generations","size","1440x2560"),
+          ("open.bigmodel.cn/api/paas/v4","cogview-4-250304",.cogview,"/api/paas/v4/images/generations","size","768x1344"),
+          ("api.openai.com/v1","dall-e-3",.images,"/v1/images/generations","size","1024x1792"),
+          ("dashscope.aliyuncs.com/compatible-mode/v1","qwen-image-plus",.dashscope,"/api/v1/services/aigc/multimodal-generation/generation","size","928*1664"),
+          ("generativelanguage.googleapis.com/v1beta","imagen-4.0-generate-001",.imagen,"/v1beta/models/imagen-4.0-generate-001:predict","aspectRatio","9:16")
+        ]
+        for (host, model, route, path, field, value) in examples {
+            let p = ProviderRecord(id:UUID().uuidString, name:"Sample", baseURL:"https://" + host, model:model, createdAt:0, apiType:route == .imagen ? "google" : "openAI")
+            XCTAssertTrue(p.isImageModel, model)
+            XCTAssertEqual(p.imageAPI, route, model)
+            let r = try ImageService.request(provider:p, prompt:"sea", options:.init(ratio:"9:16"), key:"fixture")
+            XCTAssertEqual(r.url?.path, path, model)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(r.httpBody)) as? JSONObject)
+            let params = body["parameters"] as? JSONObject ?? body
+            XCTAssertEqual(params[field] as? String, value, model)
+            if route == .imagen { XCTAssertEqual(r.value(forHTTPHeaderField:"x-goog-api-key"), "fixture") }
+            if p.maxImages == 1 {
+                XCTAssertThrowsError(try ImageService.request(provider:p, prompt:"sea", options:.init(count:2), key:nil))
+            }
+            if p.maxReferences == 0 {
+                XCTAssertThrowsError(try ImageService.request(provider:p, prompt:"sea", options:.init(), references:[Data([1])], key:nil))
+            }
+        }
+    }
+
+    @MainActor func testGatewayOverrideIsPerProviderAndModel() throws {
+        var p = ProviderRecord(id:UUID().uuidString, name:"Gateway", baseURL:"https://example.invalid/proxy/v1/chat/completions?version=2", model:"art-alias", createdAt:0)
+        let original = p
+        defer { original.setImageRoute(nil) }
+        XCTAssertFalse(p.isImageModel)
+        p.setImageRoute(.chat)
+        XCTAssertTrue(p.isImageModel)
+        let chat = try ImageService.request(provider:p, prompt:"sea", options:.init(), key:nil)
+        XCTAssertEqual(chat.url?.absoluteString, p.baseURL)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(chat.httpBody)) as? JSONObject)
+        XCTAssertEqual((body["messages"] as? [JSONObject])?.first?["content"] as? String, "sea")
+        XCTAssertNil(body["modalities"])
+        p.setImageRoute(.responses)
+        let r = try ImageService.request(provider:p, prompt:"sea", options:.init(), references:[Data([1])], key:nil)
+        XCTAssertEqual(r.url?.path, "/proxy/v1/responses")
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(r.httpBody)) as? JSONObject)
+        XCTAssertEqual((payload["tools"] as? [JSONObject])?.first?["type"] as? String, "image_generation")
+        XCTAssertEqual(payload["store"] as? Bool, false)
+        p.model = "other"
+        XCTAssertFalse(p.isImageModel)
+        p = original
+        p.id = UUID().uuidString
+        XCTAssertFalse(p.isImageModel)
+        original.setImageRoute(nil)
+        XCTAssertFalse(original.isImageModel)
+    }
+
+    func testImageGatewayEnvelopes() throws {
+        let formats = [
+            #"{"images":[{"url":"https://example.invalid/1.png"}]}"#,
+            #"{"predictions":[{"bytesBase64Encoded":"encoded"}]}"#,
+            #"{"output":[{"type":"image_generation_call","result":"encoded"}]}"#,
+            #"{"output":{"choices":[{"message":{"content":[{"image":"https://example.invalid/1.png"}]}}]}}"#,
+            #"{"choices":[{"message":{"content":"![art](https://example.invalid/1.png)"}}]}"#,
+            #"{"choices":[{"message":{"content":[{"image_url":{"url":"https://example.invalid/1.png"}}]}}]}"#
+        ]
+        for json in formats {
+            let result = try ImageService.sources(Data(json.utf8), status:200)
+            XCTAssertEqual(result, [json.contains("encoded") ? "encoded" : "https://example.invalid/1.png"])
+        }
+        XCTAssertThrowsError(try ImageService.sources(Data(#"{"choices":[{"message":{"content":"see https://example.invalid/"}}]}"#.utf8), status:200))
+    }
+
+    @MainActor func testCompleteImageBeforeInterruptedMetadata() throws {
+        let bytes = try XCTUnwrap(UIImage(systemName:"photo")?.pngData())
+        let encoded = bytes.base64EncodedString()
+        let fragment = Data(#"{"data":[{"b64_json":"\#(encoded)","encrypted_edit_state":"incomplete"#.utf8)
+        XCTAssertEqual(ImageService.completedImages(fragment, expected:1), [encoded])
+        XCTAssertNil(ImageService.completedImages(fragment, expected:2))
+        XCTAssertNil(ImageService.completedImages(fragment.prefix(fragment.count / 2), expected:1))
+        XCTAssertNil(ImageService.completedImages(Data(#"{"data":[{"b64_json":"YWJj"}]}"#.utf8), expected:1))
+        XCTAssertNil(ImageService.completedImages(Data(#"{"error":{},"data":[{"b64_json":"\#(encoded)"}]}"#.utf8), expected:1))
+    }
+}
+
+extension RikkarsiOSTests {
+    @MainActor func testImageCorrectionKeepsCompositionWithoutOverwritingPresets() throws {
+        let p = ProviderRecord(id: UUID().uuidString, name: "Test", baseURL: "https://api.shenwenai.com", model: "grok-imagine-image", createdAt: 0)
+        var other = p
+        other.model = "gpt-image-2"
+        defer {
+            for item in [p, other] {
+                UserDefaults.standard.removeObject(forKey: "images.options." + item.id + "." + item.model)
+            }
+        }
+        ImageOptions(ratio: "9:16", count: 3, quality: "hd").save(for: p)
+        ImageOptions.carrySelection(from: p, to: other)
+        XCTAssertEqual(ImageOptions.current(other), .init(ratio: "9:16", count: 3))
+        ImageOptions(ratio: "3:2").save(for: other)
+        ImageOptions.carrySelection(from: p, to: other)
+        XCTAssertEqual(ImageOptions.current(other), .init(ratio: "3:2"))
+        XCTAssertThrowsError(try ImageService.request(provider: other, prompt: "lake", options: .init(customSize: "8000x1000"), key: nil))
+        XCTAssertNoThrow(try ImageService.request(provider: other, prompt: "lake", options: .init(customSize: "3840x2160"), key: nil))
     }
 }

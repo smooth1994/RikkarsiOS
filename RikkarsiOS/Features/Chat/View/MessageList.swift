@@ -69,11 +69,13 @@ extension ChatViewController {
       let row = messageRow(item)
       messageStack.addArrangedSubview(row)
     }
-    if liveStreamingStartedAt != nil {
+    if let start = liveStreamingStartedAt, provider.isImageModel {
+      messageStack.addArrangedSubview(ImageProgressView(provider: provider, start: start))
+    } else if liveStreamingStartedAt != nil {
       let stack = UI.stack(spacing: 5)
       stack.addArrangedSubview(authorHeader(user: false, model: provider.model))
-      let status = UI.label(provider.isImageModel ? "正在生成图片…" : "正在思考…", 14, color: Ink.onSurfaceVariant, lines: 0)
-      status.accessibilityLabel = provider.isImageModel ? "正在生成图片" : "正在思考"
+      let status = UI.label("正在思考…", 14, color: Ink.onSurfaceVariant, lines: 0)
+      status.accessibilityLabel = "正在思考"
       let body = makeRichTextView(renderMessageBody(liveStreamingText), inset: .zero)
       body.isHidden = liveStreamingText.isEmpty
       stack.addArrangedSubview(status)
@@ -86,6 +88,21 @@ extension ChatViewController {
         status.isHidden = true
         status.accessibilityLabel = nil
       }
+    }
+    if let issue = imageIssue, sendingTask == nil {
+      let recovery = UI.imageRecovery(issue, provider: provider) { [weak self] model in
+        guard let self else { return }
+        var selected = self.provider
+        selected.model = model
+        self.useModel(selected, recovering: true)
+      } configure: { [weak self] in
+        self?.push(ProviderSettingsViewController())
+      } retry: { [weak self] in
+        guard let self, !self.busy, self.provider.isImageModel else { return }
+        self.lastRequestFailed = true
+        self.retryLastRequest()
+      }
+      messageStack.addArrangedSubview(recovery)
     }
     if liveStreamingStartedAt == nil && !suggestions.isEmpty {
       for text in suggestions {
@@ -212,6 +229,24 @@ extension ChatViewController {
         $0.width.lessThanOrEqualTo(wrap.snp.width).multipliedBy(0.9)
       }
       row.addArrangedSubview(wrap)
+      if text.attributedText.length > 320 || text.text.filter({ $0.isNewline }).count > 8 {
+        let expanded = expandedMessages.contains(item.id)
+        text.textContainer.maximumNumberOfLines = expanded ? 0 : 6
+        text.textContainer.lineBreakMode = expanded ? .byWordWrapping : .byTruncatingTail
+        let toggle = UI.pill(expanded ? "收起" : "展开全文", symbol: expanded ? "chevron.up" : "chevron.down") {}
+        toggle.addAction(UIAction { [weak self, weak text, weak toggle] _ in
+          guard let self, let text else { return }
+          let isOpen = self.expandedMessages.insert(item.id).inserted
+          if !isOpen { self.expandedMessages.remove(item.id) }
+          text.textContainer.maximumNumberOfLines = isOpen ? 0 : 6
+          text.textContainer.lineBreakMode = isOpen ? .byWordWrapping : .byTruncatingTail
+          text.invalidateIntrinsicContentSize()
+          toggle?.configuration?.title = isOpen ? "收起" : "展开全文"
+          toggle?.configuration?.image = UI.icon(isOpen ? "chevron.up" : "chevron.down", 14)
+        }, for: .touchUpInside)
+        toggle.accessibilityIdentifier = "message.expand"
+        row.addArrangedSubview(UI.stack([UIView(), toggle], axis: .horizontal))
+      }
     } else if let payload = picture, !payload.imageJPEGBase64.isEmpty {
       row.addArrangedSubview(text)
       for (index, encoded) in payload.imageJPEGBase64.enumerated() {
@@ -250,7 +285,22 @@ extension ChatViewController {
         self?.push(page)
       }
       album.accessibilityIdentifier = "message.album"
-      row.addArrangedSubview(UI.stack([album, UIView()], axis: .horizontal))
+      let edit = UI.pill("继续创作", symbol: "wand.and.stars", selected: true) { [weak self] in
+        guard let self else { return }
+        let page = ImageGenerationViewController()
+        if self.provider.isImageModel { page.initialModel = self.provider }
+        if let file = payload.studioFiles?.first, let library = try? StudioLibrary(),
+          let item = library.entries.first(where: { !$0.deleted && $0.filename == file }),
+          let image = UIImage(contentsOfFile: library.url(item).path),
+          let data = image.jpegData(compressionQuality: 0.9), data.count <= 8_388_608 {
+          page.initialImages = [data]
+        } else if let encoded = payload.imageJPEGBase64.first, let data = Data(base64Encoded: encoded) {
+          page.initialImages = [data]
+        }
+        self.push(page)
+      }
+      edit.accessibilityIdentifier = "message.remix"
+      row.addArrangedSubview(UI.stack([edit, album, UIView()], axis: .horizontal))
     } else if item.role == "assistant", RichReply.needsRender(item.content),
       StoredAgentToolCallsPayload.decode(item.content) == nil
     {

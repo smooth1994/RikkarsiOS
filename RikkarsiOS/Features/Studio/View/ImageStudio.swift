@@ -15,6 +15,8 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   private var library: StudioLibrary?
   private var references: [Data] = []
   private var recent: [String] = []
+  private var issue: ImageChannelIssue?
+  private var started = Date()
   private var job: Task<Void, Never>?
   private var requestID = UUID().uuidString
   private var studioSection = 0
@@ -94,7 +96,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     composer.addArrangedSubview(input)
     let settings = UI.button("slider.horizontal.3", "生成设置", id: "studio.settings", side: 40) {
       [weak self] in
-      guard let self else { return }
+      guard let self, self.job == nil else { return }
       guard let provider = self.provider else {
         self.pickModel()
         return
@@ -166,7 +168,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   }
 
   private func refreshRatios() {
-    ratioScroll.isHidden = studioSection != 0 || provider == nil
+    ratioScroll.isHidden = studioSection != 0 || provider == nil || provider?.imageAPI == .chat
     ratios.arrangedSubviews.forEach { $0.removeFromSuperview() }
     guard let provider else { return }
     let options = ImageOptions.current(provider)
@@ -251,9 +253,21 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     if let text = search.text, !text.isEmpty {
       items = items.filter { ($0.model + $0.prompt).localizedCaseInsensitiveContains(text) }
     }
-    if studioSection == 0 && job != nil {
-      results.addArrangedSubview(
-        UI.tile("stop.circle", "生成中", "点击停止生成") { [weak self] in self?.job?.cancel() })
+    if studioSection == 0, let provider {
+      if job != nil {
+        results.addArrangedSubview(ImageProgressView(provider: provider, start: started))
+      } else if let issue {
+        results.addArrangedSubview(UI.imageRecovery(issue, provider: provider) { [weak self] id in
+          var chosen = provider
+          chosen.model = id
+          ImageOptions.carrySelection(from: provider, to: chosen)
+          StudioModels.select(chosen)
+          ChatPreferences.rememberModel(chosen)
+          self?.provider = chosen
+          self?.issue = nil
+          self?.parametersChanged()
+        } configure: { [weak self] in self?.push(ProviderSettingsViewController()) })
+      }
     }
     if studioSection == 3 && !items.isEmpty {
       results.addArrangedSubview(
@@ -348,6 +362,10 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     header.isLayoutMarginsRelativeArrangement = true
     header.layoutMargins = .init(top: 12, left: 4, bottom: 0, right: 4)
     results.addArrangedSubview(header)
+    results.addArrangedSubview(StudioIdeas.featured { [weak self] prompt in
+      self?.input.insertText(prompt)
+      self?.updateComposer()
+    })
     results.addArrangedSubview(
       StudioIdeas.cards { [weak self] prompt in
         self?.input.insertText(prompt)
@@ -383,7 +401,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     send.isEnabled =
       job != nil
       || (loadingPhotos == 0 && !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    send.setImage(UI.icon(job == nil ? "arrow.up" : "stop.fill"), for: .normal)
+    send.setImage(UI.icon(job == nil ? "sparkles" : "stop.fill"), for: .normal)
     send.backgroundColor = send.isEnabled ? Ink.primary : Ink.surfaceContainerHigh
     send.tintColor = send.isEnabled ? Ink.onPrimary : Ink.onSurfaceVariant
     send.accessibilityLabel = job == nil ? "生成图片" : "取消生成"
@@ -393,6 +411,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     let page = ImageModelPage()
     page.current = provider
     page.onSelect = { [weak self] value in
+      self?.issue = nil
       self?.provider = value
       self?.parametersChanged()
     }
@@ -438,9 +457,10 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   private func pickReference() {
     var config = PHPickerConfiguration()
     config.filter = .images
-    let remaining = 4 - references.count - loadingPhotos
+    let limit = provider?.maxReferences ?? 4
+    let remaining = limit - references.count - loadingPhotos
     guard remaining > 0 else {
-      notice("最多添加 4 张参考图")
+      notice(limit == 0 ? "此模型不支持参考图" : "最多添加 \(limit) 张参考图")
       return
     }
     config.selectionLimit = remaining
@@ -561,6 +581,9 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     let options = ImageOptions.current(latest)
     let id = requestID
     view.endEditing(true)
+    started = Date()
+    issue = nil
+    scroll.setContentOffset(.zero, animated: false)
     job = Task { [weak self] in
       guard let self else { return }
       defer {
@@ -579,6 +602,8 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
         }
         requestID = UUID().uuidString
         scroll.setContentOffset(.zero, animated: false)
+      } catch let failure as ImageChannelIssue {
+        if !Task.isCancelled { issue = failure }
       } catch {
         if !Task.isCancelled { notice("图片生成失败", error.localizedDescription) }
       }
@@ -603,11 +628,17 @@ enum StudioIdeas {
       card.accessibilityIdentifier = "studio.idea.\(i)"
       card.accessibilityLabel = item.0
       card.accessibilityHint = "填入提示词"
-      card.setBackgroundImage(UIImage(named: "StudioIdea\(i)"), for: .normal)
+      let illustration = UIImageView(image: UIImage(named: "StudioIdea\(i)"))
+      illustration.contentMode = .scaleAspectFill
+      card.addSubview(illustration)
+      illustration.snp.makeConstraints { $0.edges.equalToSuperview() }
       card.clipsToBounds = true
       card.layer.cornerRadius = 18
       card.layer.cornerCurve = .continuous
-      card.snp.makeConstraints { $0.height.equalTo(card.snp.width).multipliedBy(1.45) }
+      card.snp.makeConstraints {
+        $0.height.equalTo(card.snp.width).multipliedBy(1.36).priority(998)
+        $0.height.lessThanOrEqualTo(260)
+      }
       let label = UI.label(item.0, 14, .semibold, color: .white)
       label.textAlignment = .center
       label.adjustsFontSizeToFitWidth = true
@@ -644,12 +675,24 @@ final class StudioPreview: UIViewController, UIScrollViewDelegate {
   override func viewDidLoad() {
     super.viewDidLoad()
     title = file == nil ? "聊天预览" : "查看原图"
+    if let bitmap = image.image?.cgImage {
+      let pixels = UI.label("\(bitmap.width) × \(bitmap.height) px", 13, .medium, color: Ink.onSurfaceVariant)
+      pixels.textAlignment = .center
+      view.addSubview(pixels)
+      pixels.snp.makeConstraints {
+        $0.centerX.equalToSuperview()
+        $0.bottom.equalTo(view.safeAreaLayoutGuide).inset(8)
+      }
+    }
     zoom.maximumZoomScale = 5
     zoom.delegate = self
     image.contentMode = .scaleAspectFit
     view.addSubview(zoom)
     zoom.addSubview(image)
-    zoom.snp.makeConstraints { $0.edges.equalTo(view.safeAreaLayoutGuide) }
+    zoom.snp.makeConstraints {
+      $0.top.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+      $0.bottom.equalTo(view.safeAreaLayoutGuide).inset(32)
+    }
     image.snp.makeConstraints {
       $0.edges.equalTo(zoom.contentLayoutGuide)
       $0.size.equalTo(zoom.frameLayoutGuide)
