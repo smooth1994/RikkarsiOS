@@ -10,6 +10,7 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
     private var providers: [ProviderRecord] = []
     private var all: [ProviderRecord] = []
     private let tagRow = UI.stack(axis:.horizontal)
+    private let filters = UI.stack(axis: .horizontal)
     private var selectedTag: String?
     private lazy var search = UI.search("搜索提供商", target:self, action:#selector(filter))
 
@@ -40,7 +41,8 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         tableView.keyboardDismissMode = .onDrag
         tableView.rowHeight = UITableView.automaticDimension
         let manage = UI.pill("管理",symbol:"tag") { [weak self] in self?.manageTags() }
-        let filters = UI.stack([UI.horizontalScroll(tagRow),manage],axis:.horizontal)
+        filters.addArrangedSubview(UI.horizontalScroll(tagRow))
+        filters.addArrangedSubview(manage)
         let layout = UI.stack([search,filters,tableView])
         view.addSubview(layout)
         layout.snp.makeConstraints {
@@ -62,6 +64,7 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         do {
             all = try ChatPreferences.providers(enabledOnly:false)
             if let selectedTag, !tags.contains(selectedTag) { self.selectedTag = nil }
+            filters.isHidden = tags.isEmpty
             tagRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
             for name in [""] + tags {
                 let active = name == (selectedTag ?? "")
@@ -82,11 +85,14 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         }
         tableView.backgroundView = nil
         if providers.isEmpty {
-            let empty = UIButton(type:.system)
-            empty.setTitle(all.isEmpty ? "＋ 添加提供商" : "未找到提供商",for:.normal)
-            empty.isEnabled = all.isEmpty
-            empty.addTarget(self,action:#selector(addProvider),for:.touchUpInside)
-            tableView.backgroundView = empty
+            let state = UI.emptyState("server.rack", all.isEmpty ? "连接你的第一个模型" : "未找到提供商",
+                                      all.isEmpty ? "选择服务，填写 API Key 和模型名称" : "试试其他名称或标签")
+            if all.isEmpty {
+                let add = UI.pill("添加提供商", symbol: "plus", selected: true) { [weak self] in self?.addProvider() }
+                state.addSubview(add)
+                add.snp.makeConstraints { $0.centerX.equalToSuperview(); $0.top.equalTo(state.snp.centerY).offset(86) }
+            }
+            tableView.backgroundView = state
         }
         tableView.reloadData()
     }
@@ -287,7 +293,7 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         content.secondaryTextProperties.lineBreakMode = .byCharWrapping
         cell.accessoryType = .none
         let disabled = ChatPreferences.strings("providers.disabled").contains(provider.id)
-        content.image = UI.logo(provider.name + " " + provider.model,size:40)
+        content.image = UI.logo(provider.name + " " + provider.model,size:34)
         content.imageProperties.tintColor = Ink.onSurface
         content.imageToTextPadding = 12
         content.textProperties.font = .systemFont(ofSize:16,weight:.medium)
@@ -297,23 +303,17 @@ final class ProviderSettingsViewController: UIViewController, UITableViewDataSou
         content.textToSecondaryTextVerticalPadding = 4
         content.directionalLayoutMargins = .init(top:17,leading:16,bottom:17,trailing:8)
         cell.contentConfiguration = content
-        var background = UIBackgroundConfiguration.clear()
-        background.backgroundInsets = .init(top:4,leading:0,bottom:4,trailing:0)
-        background.backgroundColor = disabled ? Ink.errorContainer : Ink.surfaceBright
-        background.cornerRadius = 12
-        cell.backgroundConfiguration = background
+        cell.backgroundConfiguration = UI.listCard()
         cell.showsReorderControl = true
-        let status = UIButton(type:.system)
-        status.titleLabel?.font = .systemFont(ofSize:11,weight:.medium)
-        status.setTitle((disabled ? "禁用" : "启用") + " · " + String(ChatPreferences.models(provider).count),for:.normal)
-        status.setTitleColor(disabled ? Ink.onErrorContainer : Ink.onPrimaryContainer,for:.normal)
-        status.backgroundColor = disabled ? Ink.surfaceBright : Ink.primaryContainer
-        status.layer.cornerRadius = 7
-        status.frame = CGRect(x:0,y:0,width:59,height:30)
+        let status = UISwitch()
+        status.accessibilityIdentifier = "provider.enabled." + provider.id
+        status.accessibilityLabel = "启用" + provider.name
+        status.isOn = !disabled
+        status.onTintColor = Ink.primary
         status.addAction(UIAction { [weak self] _ in
             ChatPreferences.toggle("providers.disabled",provider.id)
             self?.reloadProviders()
-        },for:.touchUpInside)
+        }, for: .valueChanged)
         cell.accessoryView = status
         return cell
     }

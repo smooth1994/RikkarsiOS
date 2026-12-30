@@ -9,6 +9,11 @@ final class MaterialNavigation: UINavigationController, UINavigationControllerDe
     applyAppearance()
   }
 
+  override func pushViewController(_ viewController: UIViewController, animated: Bool) {
+    if !viewControllers.isEmpty { viewController.hidesBottomBarWhenPushed = true }
+    super.pushViewController(viewController, animated: animated)
+  }
+
   func applyAppearance() {
     view.window?.overrideUserInterfaceStyle = Self.style
     view.tintColor = Ink.primary
@@ -41,7 +46,7 @@ final class MaterialNavigation: UINavigationController, UINavigationControllerDe
     _ navigationController: UINavigationController, willShow vc: UIViewController, animated: Bool
   ) {
     let large =
-      (vc is MaterialPage && !(vc is TranslationPage)) || vc is ProviderSettingsViewController
+      (vc is MaterialPage && !(vc is TranslationPage) && !(vc is ComparisonPage)) || vc is ProviderSettingsViewController
       || vc is AssistantListViewController || vc is GlobalSearchViewController
     vc.navigationItem.largeTitleDisplayMode = large ? .always : .never
     vc.navigationItem.backButtonDisplayMode = .minimal
@@ -329,8 +334,12 @@ class MaterialPage: UIViewController {
     view.addSubview(scroll)
     scroll.addSubview(column)
     scroll.snp.makeConstraints {
-      $0.top.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+      $0.top.equalTo(view.safeAreaLayoutGuide)
+      $0.centerX.equalTo(view.safeAreaLayoutGuide)
+      $0.width.equalTo(view.safeAreaLayoutGuide).priority(999)
+      $0.width.lessThanOrEqualTo(772)
       $0.bottom.equalTo(view.keyboardLayoutGuide.snp.top)
+      $0.bottom.lessThanOrEqualTo(view.safeAreaLayoutGuide)
     }
     column.snp.makeConstraints {
       $0.edges.equalTo(scroll.contentLayoutGuide).inset(16)

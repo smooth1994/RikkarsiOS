@@ -61,6 +61,10 @@ extension ChatViewController {
     liveBody = nil
     liveStatus = nil
     liveRow = nil
+    if cachedMessages.isEmpty && liveStreamingStartedAt == nil {
+      welcomePresenter.load(needsSetup: provider.id.isEmpty, shortcuts: TextLibrary.load("quick"),
+                            showRecent: !isPersisted)
+    }
     for item in cachedMessages {
       let row = messageRow(item)
       messageStack.addArrangedSubview(row)
@@ -103,7 +107,9 @@ extension ChatViewController {
     DispatchQueue.main.async { [weak self] in
       guard let self, self.transcriptRevision == revision else { return }
       self.view.layoutIfNeeded()
-      if let target = self.jumpTarget,
+      if self.cachedMessages.isEmpty && self.liveStreamingStartedAt == nil {
+        self.transcriptScrollView.setContentOffset(.zero, animated: false)
+      } else if let target = self.jumpTarget,
         let index = self.cachedMessages.firstIndex(where: { $0.id == target })
       {
         self.jumpTarget = nil
@@ -166,7 +172,7 @@ extension ChatViewController {
   private func messageRow(_ item: MessageRecord) -> UIView {
     let user = item.role == "user"
     let info = infoByID[item.id] ?? MessageInfo()
-    let row = UI.stack(spacing: 4)
+    let row = UI.stack(spacing: 8)
     row.accessibilityIdentifier = "message." + item.id
     if info.hidden {
       row.alpha = 0.5
@@ -192,7 +198,8 @@ extension ChatViewController {
       inset: bubble ? UIEdgeInsets(top: 9, left: 12, bottom: 9, right: 12) : .zero)
     text.accessibilityIdentifier = "message.body." + item.role
     if bubble {
-      text.layer.cornerRadius = 16
+      text.layer.cornerRadius = 19
+      text.layer.cornerCurve = .continuous
       text.backgroundColor = user ? Ink.primaryContainer : Ink.surfaceContainerHigh
     }
     if user {
@@ -237,7 +244,7 @@ extension ChatViewController {
     }
     if let count = info.tokens, ChatPreferences.flag("chat.tokens", fallback: true) {
       let countLabel = UI.label("Tokens: \(count)", 11, color: Ink.outline)
-      countLabel.textAlignment = .center
+      countLabel.textAlignment = .right
       row.addArrangedSubview(countLabel)
     }
     return row

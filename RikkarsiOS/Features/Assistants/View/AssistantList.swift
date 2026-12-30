@@ -14,11 +14,12 @@ final class AssistantListViewController: UIViewController, UITableViewDataSource
   private var memoryCount = [String: Int]()
   private lazy var search = UI.search("搜索助手", target: self, action: #selector(reload))
   private var assistants: [AssistantRecord] = []
+  private var suggestions: [AssistantTemplate] = []
   private var providers: [ProviderRecord] = []
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = "助手设置"
+    title = navigationController?.viewControllers.first === self ? "助手" : "助手设置"
     view.backgroundColor = Ink.surfaceContainer
     navigationItem.rightBarButtonItem = UIBarButtonItem(
       barButtonSystemItem: .add, target: self, action: #selector(addAssistant))
@@ -89,21 +90,59 @@ final class AssistantListViewController: UIViewController, UITableViewDataSource
           .localizedCaseInsensitiveContains(query)
       return matches && (selectedTag.map { item.tags.contains($0) } ?? true)
     }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    suggestions = archived || selectedTag != nil ? [] : AssistantTemplate.catalog.filter {
+      !visible.map(\.name).contains($0.name) && (query.isEmpty || ($0.name + $0.detail).localizedCaseInsensitiveContains(query))
+    }
+    tableView.backgroundView = assistants.isEmpty && suggestions.isEmpty ? UI.emptyState("person.2", "没有匹配的助手") : nil
     tableView.reloadData()
   }
 
   @objc private func addAssistant() { edit(nil) }
+  func numberOfSections(in tableView: UITableView) -> Int { suggestions.isEmpty ? 1 : 2 }
+
+  func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+    section == 1 ? "从模板创建" : nil
+  }
+
   func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-    assistants.count
+    section == 0 ? assistants.count : suggestions.count
+  }
+
+  private func templateCell(_ indexPath: IndexPath) -> UITableViewCell {
+    let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+    let template = suggestions[indexPath.row]
+    let tints = [Ink.primary, UIColor.systemTeal, .systemOrange, .systemPurple, .systemPink]
+    let icon = UI.symbolPlate(template.symbol, tint: tints[indexPath.row % tints.count], side: 38)
+    let info = UI.stack([UI.label(template.name, 16, .medium),
+                         UI.label(template.detail, 13, color: Ink.onSurfaceVariant, lines: 2)], spacing: 4)
+    let add = UIImageView(image: UI.icon("plus", 17))
+    add.tintColor = Ink.primary
+    add.setContentHuggingPriority(.required, for: .horizontal)
+    let row = UI.stack([icon, info, add], axis: .horizontal, spacing: 12)
+    cell.contentView.addSubview(row)
+    row.snp.makeConstraints {
+      $0.edges.equalToSuperview().inset(UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 20))
+    }
+    cell.accessibilityIdentifier = "assistant.template." + template.name
+    cell.backgroundConfiguration = UI.listCard()
+    return cell
   }
   func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    if indexPath.section == 1 { return templateCell(indexPath) }
     let cell = tableView.dequeueReusableCell(withIdentifier: "Assistant", for: indexPath)
     let item = assistants[indexPath.row]
     cell.accessibilityIdentifier = "assistantCard." + item.id
     cell.contentView.subviews.forEach { $0.removeFromSuperview() }
-    let info = UI.stack([UI.label(item.name, 16, .medium)], spacing: 4)
+    let name = UI.label(item.name, 16, .semibold)
+    name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let info = UI.stack([name], spacing: 5)
+    let linkedProvider = providers.first { $0.id == item.providerID }
+    let model = linkedProvider.map { item.preferredModel ?? $0.model }
+    let caption = UI.label(model ?? "尚未连接模型", 13, color: Ink.onSurfaceVariant)
+    caption.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    info.addArrangedSubview(caption)
     let badges = UI.stack(axis: .horizontal, spacing: 6)
-    if !item.blocked.contains("memory") {
+    if !item.blocked.contains("memory"), memoryCount[item.id, default: 0] > 0 {
       badges.addArrangedSubview(UI.badge("记忆 \(memoryCount[item.id] ?? 0)", color: .systemGreen))
     }
     for tag in item.tags.prefix(2) { badges.addArrangedSubview(UI.badge(tag, color: Ink.primary)) }
@@ -115,12 +154,7 @@ final class AssistantListViewController: UIViewController, UITableViewDataSource
       info.addArrangedSubview(badges)
     }
     let menu = UI.button("ellipsis", "助手操作", side: 40) {}
-    let dots = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { context in
-      for y in [4, 11, 18] {
-        context.cgContext.fillEllipse(in: CGRect(x: 10.5, y: CGFloat(y) - 0.5, width: 3, height: 3))
-      }
-    }
-    menu.setImage(dots.withRenderingMode(.alwaysTemplate), for: .normal)
+    menu.tintColor = Ink.onSurfaceVariant
     menu.showsMenuAsPrimaryAction = true
     var actions = [
       UIAction(title: "复制助手", image: UI.icon("doc.on.doc")) { [weak self] _ in
@@ -147,8 +181,16 @@ final class AssistantListViewController: UIViewController, UITableViewDataSource
         })
     }
     menu.menu = UIMenu(children: actions)
+    let start = UI.button("bubble.left.fill", "与" + item.name + "对话",
+                          id: "assistant.start." + item.id, side: 40, size: 17) { [weak self] in
+      self?.activeChat?.startNew(assistant: item)
+    }
+    start.tintColor = Ink.primary
+    start.backgroundColor = Ink.primaryContainer
+    start.layer.cornerRadius = 20
+    start.isHidden = item.isArchived
     let card = UI.stack(
-      [UI.avatar(item.name, side: 48), info, menu], axis: .horizontal, spacing: 12)
+      [UI.avatar(item.name, side: 44), info, start, menu], axis: .horizontal, spacing: 8)
     cell.contentView.addSubview(card)
     card.snp.makeConstraints {
       $0.edges.equalToSuperview().inset(UIEdgeInsets(top: 20, left: 16, bottom: 20, right: 12))
@@ -158,11 +200,22 @@ final class AssistantListViewController: UIViewController, UITableViewDataSource
   }
   func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
-    push(AssistantDetail(assistants[indexPath.row]))
+    if indexPath.section == 1 {
+      let template = suggestions[indexPath.row]
+      guard let provider = providers.first else {
+        choose(template.name, options: [("配置提供商", { [weak self] in self?.push(ProviderSettingsViewController()) })],
+               message: template.prompt + "\n\n添加提供商后，即可使用这个模板。")
+        return
+      }
+      edit(template.makeAssistant(providerID: provider.id), fromTemplate: true)
+    } else {
+      push(AssistantDetail(assistants[indexPath.row]))
+    }
   }
   func tableView(
     _ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
   ) -> UISwipeActionsConfiguration? {
+    guard indexPath.section == 0 else { return nil }
     let item = assistants[indexPath.row]
     if item.id == "default-assistant" { return nil }
     let archive = UIContextualAction(style: .normal, title: item.isArchived ? "恢复" : "归档") {
@@ -198,18 +251,20 @@ final class AssistantListViewController: UIViewController, UITableViewDataSource
     }
   }
 
-  private func edit(_ existing: AssistantRecord?) {
+  private func edit(_ existing: AssistantRecord?, fromTemplate: Bool = false) {
     guard !providers.isEmpty else {
       push(ProviderSettingsViewController())
       return
     }
     let editor = AssistantEditorViewController(assistant: existing, providers: providers)
+    if fromTemplate { editor.navigationItem.title = "从模板创建" }
     editor.onSave = { [weak self] record in
       do {
         try AppDatabase.shared.save(record)
         if record.id == "default-assistant" {
           UserDefaults.standard.set(record.id, forKey: "chat.assistant")
         }
+        if fromTemplate { self?.search.text = "" }
         self?.reload()
         self?.navigationController?.popViewController(animated: true)
       } catch { self?.showError(error.localizedDescription) }

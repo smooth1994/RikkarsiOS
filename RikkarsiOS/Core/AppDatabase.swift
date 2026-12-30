@@ -106,6 +106,9 @@ final class AppDatabase {
             model: "ui-test-model",
             createdAt: Date().timeIntervalSince1970
         ))
+        if ProcessInfo.processInfo.arguments.contains("--compare") {
+            UserDefaults.standard.set(["deepseek-chat", "gpt-4.1", "qwen-plus"], forKey: "models.ui-test-provider")
+        }
         if ProcessInfo.processInfo.arguments.contains("--sample-thread") {
             var provider = try providers()[0]
             provider.model = "deepseek-v4.1-flash-1214"
@@ -241,6 +244,27 @@ final class AppDatabase {
             }
             try self.messageTable.insert([message])
         })
+    }
+
+    /// A selected comparison is a new thread, never an edit to the source conversation.
+    func saveComparison(question: String, provider: ProviderRecord, answer: ChatCompletionResult) throws -> ConversationRecord {
+        let now = Date().timeIntervalSince1970
+        let title = String(question.prefix(while: { !$0.isNewline }).prefix(40))
+        let thread = ConversationRecord(id: UUID().uuidString, title: title, providerID: provider.id,
+                                        createdAt: now, selectedModel: provider.model)
+        let user = MessageRecord(id: UUID().uuidString, conversationID: thread.id, role: "user",
+                                 content: question, createdAt: now)
+        let reply = MessageRecord(id: UUID().uuidString, conversationID: thread.id, role: "assistant",
+                                  content: answer.text, createdAt: now + 0.001)
+        let info = MessageInfo(model: provider.model, reportedModel: answer.model,
+                               reasoning: answer.reasoning.isEmpty ? nil : answer.reasoning, tokens: answer.tokens)
+        let payload = String(decoding: try JSONEncoder().encode(info), as: UTF8.self)
+        try database.run(transaction: { _ in
+            try self.conversationTable.insert([thread])
+            try self.messageTable.insert([user, reply])
+            try self.messageInfoTable.insert([MessageInfoRow(messageID: reply.id, conversationID: thread.id, payload: payload)])
+        })
+        return thread
     }
 
     func deleteAllConversations() throws {

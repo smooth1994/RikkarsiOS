@@ -32,8 +32,8 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     var isCompressingContext = false
     var compressionPolicy = CompressionPolicy()
     var inputHeightConstraint: Constraint?
-    let titleLabel = UI.label("", 14)
-    let subtitleLabel = UI.label("", 8, .medium, color: Ink.onSurfaceVariant)
+    let titleLabel = UI.label("", 17, .semibold)
+    let subtitleLabel = UI.label("", 12, .regular, color: Ink.onSurfaceVariant)
     let topBar = UIView()
     let backdrop = UIImageView()
     var assistantAvatar: UIImage?
@@ -56,7 +56,9 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     let chrome = UI.stack(spacing: 2)
     var modelButton = UIButton()
     var expandButton = UIButton()
+    var dismissKeyboardButton = UIButton()
     var draftButton = UIButton()
+    var quickButton = UIButton()
     var searchButton = UIButton()
     var reasoningButton = UIButton()
     var retryButton = UIButton()
@@ -82,7 +84,10 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         return record
     }
 
-    var draftPreference: String { "draft." + conversation.id }
+    lazy var welcomePresenter = WelcomePresenter(view: self, source: AppDatabase.shared)
+    lazy var composerPresenter = ComposerPresenter(view: self,
+        scope: isPersisted ? .conversation(conversation.id) : .newChat(assistantID: assistant?.id),
+        store: DraftStore())
 
     var busy: Bool { sendingTask != nil || compressionTask != nil || draftTask != nil || isProcessingAttachments }
     var syntaxFont: UIFont {
@@ -96,7 +101,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     var pendingApprovalBox: ToolApprovalContinuationBox?
     var liveStreamingText = ""
     var liveStreamingStartedAt: Date?
-    let minimumComposerTextHeight: CGFloat = 54
+    let minimumComposerTextHeight: CGFloat = 46
     let maximumComposerTextHeight: CGFloat = 130
 
     static func newChat(assistant: AssistantRecord? = nil) -> ChatViewController {
@@ -133,11 +138,20 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         NotificationCenter.default.removeObserver(self)
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if inputViewBox.bounds.width > 0, inputViewBox.bounds.width != lastInputWidth {
+            lastInputWidth = inputViewBox.bounds.width
+            updateComposerTextHeight()
+        }
+    }
+
+    private var lastInputWidth: CGFloat = 0
+
     override func viewDidLoad() {
         super.viewDidLoad()
         buildChat()
-        inputViewBox.text = UserDefaults.standard.string(forKey: draftPreference) ?? ""
-        inputPlaceholder.isHidden = !inputViewBox.text.isEmpty
+        composerPresenter.restore()
         refreshHeader()
         updateSendButtonState()
     }
@@ -145,6 +159,10 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         if !busy {
+            if !isPersisted, conversation.selectedModel != nil,
+               (try? ChatPreferences.providers().contains(where: { $0.id == conversation.providerID })) == false {
+                conversation.selectedModel = nil
+            }
             if !isPersisted && conversation.selectedModel == nil {
                 assistant = ChatPreferences.currentAssistant()
                 provider = ChatPreferences.currentProvider(for: assistant) ?? ProviderRecord(id: "", name: "", baseURL: "", model: "", createdAt: 0)
@@ -159,6 +177,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
                 }
             }
         }
+        composerPresenter.switchAssistant(assistant?.id)
         applyChatAppearance()
         refreshHeader()
         renderSavedMessages()
@@ -183,13 +202,15 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
 
     func textViewDidBeginEditing(_ textView: UITextView) {
         expandButton.isHidden = false
-        composer.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        DispatchQueue.main.async { [weak self] in self?.scrollTranscriptToBottom() }
+        dismissKeyboardButton.isHidden = false
+        if !cachedMessages.isEmpty {
+            DispatchQueue.main.async { [weak self] in self?.scrollTranscriptToBottom() }
+        }
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
         expandButton.isHidden = true
-        composer.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        dismissKeyboardButton.isHidden = true
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
@@ -202,7 +223,7 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
 
     func textViewDidChange(_ textView: UITextView) {
         inputPlaceholder.isHidden = !textView.text.isEmpty
-        if isPersisted { UserDefaults.standard.set(textView.text, forKey: draftPreference) }
+        composerPresenter.changed(textView.text)
         updateComposerTextHeight()
         updateSendButtonState()
     }
@@ -324,6 +345,15 @@ final class ChatViewController: UIViewController, UIDocumentPickerDelegate, UITe
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .default))
         present(alert, animated: true)
+    }
+}
+
+extension ChatViewController: ComposerView {
+    func displayDraft(_ text: String) {
+        inputViewBox.text = text
+        inputPlaceholder.isHidden = !text.isEmpty
+        updateComposerTextHeight()
+        updateSendButtonState()
     }
 }
 

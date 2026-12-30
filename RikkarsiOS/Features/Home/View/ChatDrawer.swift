@@ -10,11 +10,12 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
   private let list = UITableView(frame: .zero, style: .plain)
   private let folders = UI.stack(axis: .horizontal, spacing: 6)
   private var threadRows: [ConversationRecord] = []
+  private var index = ConversationIndex()
   private var selectedFolder: String?
   private var selectedTag: String?
   private let tagButton = UIButton(type: .system)
   private let db = AppDatabase.shared
-  private var offset: CGFloat { right ? 310 : -310 }
+  private var offset: CGFloat { right ? sheet.bounds.width : -sheet.bounds.width }
 
   init(chat: ChatViewController, right: Bool) {
     self.chat = chat
@@ -27,7 +28,7 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
     dim.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
     addSubview(dim)
     dim.snp.makeConstraints { $0.edges.equalToSuperview() }
-    sheet.backgroundColor = Ink.surfaceContainerLow
+    sheet.backgroundColor = Ink.surfaceContainer
     sheet.layer.cornerRadius = 24
     sheet.layer.maskedCorners =
       right
@@ -36,7 +37,7 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
     addSubview(sheet)
     sheet.snp.makeConstraints {
       $0.top.bottom.equalToSuperview()
-      $0.width.equalTo(300).priority(999)
+      $0.width.equalTo(345).priority(999)
       $0.width.lessThanOrEqualToSuperview().offset(-26)
       if right { $0.trailing.equalToSuperview() } else { $0.leading.equalToSuperview() }
     }
@@ -48,7 +49,7 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
   required init?(coder: NSCoder) { fatalError() }
 
   func show() {
-    guard let parent = chat?.view else { return }
+    guard let parent = chat?.appWorkspace?.view ?? chat?.view else { return }
     parent.addSubview(self)
     snp.makeConstraints { $0.edges.equalToSuperview() }
     parent.layoutIfNeeded()
@@ -80,10 +81,9 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
   }
 
   private func buildChats() {
-    let profile = UI.avatar(ChatPreferences.nickname, side: 50)
+    let profile = UI.avatar(ChatPreferences.nickname, side: 44)
     let hour = Calendar.current.component(.hour, from: Date())
-    let greeting =
-      hour < 6 ? "夜深了" : hour < 12 ? "早上好" : hour < 14 ? "中午好" : hour < 18 ? "下午好" : "晚上好"
+    let greeting = WelcomePresenter.greeting(hour: hour)
     let nickname = UI.pill(ChatPreferences.nickname, symbol: "pencil") { [weak self] in
       self?.close { chat in
         chat.ask("编辑昵称", value: ChatPreferences.nickname) { name in
@@ -191,7 +191,7 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
       .sorted()
     for name in [""] + all {
       let button = UI.pill(
-        name.isEmpty ? "聊天" : name, symbol: name.isEmpty ? "bubble.left" : "folder",
+        name.isEmpty ? "全部" : name, symbol: name.isEmpty ? "bubble.left" : "folder",
         selected: (selectedFolder ?? "") == name
       ) { [weak self] in
         self?.selectedFolder = name.isEmpty ? nil : name
@@ -210,19 +210,11 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
     folders.addArrangedSubview(
       UI.pill("新建", symbol: "plus") { [weak self] in self?.manageFolder(nil) })
     tagButton.setTitle("  " + (selectedTag.map { $0 + "   ×" } ?? "按标签筛选"), for: .normal)
-    let metadata = (try? db.conversationMetadata()) ?? []
-    let pinned = ChatPreferences.strings("chat.pinned")
-    let meta = Dictionary(
-      metadata.map { ($0.conversationID, $0) }, uniquingKeysWith: { _, newer in newer })
-    threadRows = ((try? db.conversations()) ?? []).filter { item in
-      let record = meta[item.id]
-      return record?.isArchived != true && record?.folderName == selectedFolder
-        && (selectedTag.map { ChatPreferences.strings("tags." + item.id).contains($0) } ?? true)
-    }.sorted {
-      let a = pinned.contains($0.id)
-      let b = pinned.contains($1.id)
-      return a == b ? $0.createdAt > $1.createdAt : a
+    index = (try? db.conversationIndex()) ?? ConversationIndex()
+    threadRows = index.visible(folder: selectedFolder).filter { item in
+      selectedTag.map { ChatPreferences.strings("tags." + item.id).contains($0) } ?? true
     }
+    list.backgroundView = threadRows.isEmpty ? UI.emptyState("bubble.left", "暂无对话") : nil
     list.reloadData()
   }
 
@@ -280,11 +272,11 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
     let cell = tableView.dequeueReusableCell(withIdentifier: "thread", for: indexPath)
     let thread = threadRows[indexPath.row]
     let selected = thread.id == chat?.conversation.id
-    let pinned = ChatPreferences.strings("chat.pinned").contains(thread.id)
+    let pinned = index.pinned.contains(thread.id)
     let tags = ChatPreferences.strings("tags." + thread.id)
     var content = cell.defaultContentConfiguration()
-    content.text = thread.title
-    content.textProperties.font = .systemFont(ofSize: 14, weight: selected ? .medium : .regular)
+    content.text = (index.drafts.contains(thread.id) ? "草稿 · " : "") + thread.title
+    content.textProperties.font = .systemFont(ofSize: 15, weight: selected ? .semibold : .regular)
     content.textProperties.numberOfLines = 1
     content.image = pinned ? UI.icon("pin", 13) : nil
     if !tags.isEmpty { content.secondaryText = tags.joined(separator: "  ·  ") }
@@ -416,13 +408,14 @@ final class ChatDrawer: UIView, UITableViewDelegate, UITableViewDataSource {
 extension ChatViewController {
   func openThread(_ thread: ConversationRecord, messageID: String? = nil) {
     if conversation.id == thread.id {
-      if navigationController?.topViewController === self {
+      if navigationController?.topViewController === self && viewIfLoaded?.window != nil {
         if let messageID, let index = cachedMessages.firstIndex(where: { $0.id == messageID }) {
           jump(to: index)
         }
       } else {
         jumpTarget = messageID
-        navigationController?.popToViewController(self, animated: true)
+        if let appWorkspace { appWorkspace.showChat() }
+        else { navigationController?.popToViewController(self, animated: true) }
       }
       return
     }
@@ -436,7 +429,7 @@ extension ChatViewController {
       let chat = ChatViewController(conversation: thread, provider: provider, assistant: assistant)
       chat.jumpTarget = messageID
       confirmSwitch { [weak self] in
-        self?.navigationController?.setViewControllers([chat], animated: false)
+        self?.showChat(chat)
       }
     } catch { notice("打开失败", error.localizedDescription) }
   }
@@ -451,7 +444,7 @@ extension ChatViewController {
           { [weak self] in
             self?.confirmSwitch { [weak self] in
               UserDefaults.standard.removeObject(forKey: "chat.assistant")
-              self?.navigationController?.setViewControllers([Self.newChat()], animated: false)
+              self?.showChat(Self.newChat())
             }
           }
         ))

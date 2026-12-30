@@ -3,7 +3,7 @@ import UIKit
 
 @MainActor
 final class ConversationListViewController: UIViewController, UITableViewDataSource,
-  UITableViewDelegate
+  UITableViewDelegate, HistoryView
 {
   private let tableView = UITableView(frame: .zero, style: .plain)
   private let scopeControl = UISegmentedControl(items: ["会话", "已归档", "回收站"])
@@ -11,7 +11,9 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
   private var archivedConversationIDs = Set<String>()
   private var selectedFolder: String?
   private var folderByID: [String: String] = [:]
-  private var deletedAt: [String: Double] = [:]
+  private var index = ConversationIndex()
+  private lazy var presenter = HistoryPresenter(view: self, source: db)
+  var draftsOnly = false
   private var selected = Set<String>()
   private var selecting = false
   private var inTrash: Bool { scopeControl.selectedSegmentIndex == 2 }
@@ -20,7 +22,7 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
   private let actions = UI.stack(axis: .horizontal)
   private let db = AppDatabase.shared
   private var root: ChatViewController? {
-    navigationController?.viewControllers.first as? ChatViewController
+    activeChat
   }
 
   override func viewDidLoad() {
@@ -32,7 +34,7 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
     scopeControl.accessibilityIdentifier = "history.scope"
     tableView.separatorStyle = .none
     tableView.backgroundColor = .clear
-    scopeControl.selectedSegmentTintColor = Ink.primaryContainer
+    UI.styleSegments(scopeControl)
     scopeControl.selectedSegmentIndex = 0
     scopeControl.addTarget(self, action: #selector(scopeChanged), for: .valueChanged)
     tableView.dataSource = self
@@ -53,27 +55,17 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
   }
 
   private func reloadConversations() {
-    do {
-      let metadata = try db.conversationMetadata()
-      let pinned = Set(ChatPreferences.strings("chat.pinned"))
-      folderByID = [:]
-      metadata.forEach { folderByID[$0.conversationID] = $0.folderName }
-      archivedConversationIDs = Set(metadata.filter(\.isArchived).map(\.conversationID))
-      deletedAt = inTrash ? try db.trashDates() : [:]
-      conversations = try db.conversations(inTrash: inTrash)
-      if !inTrash {
-        conversations = conversations.filter { item in
-          archivedConversationIDs.contains(item.id) == (scopeControl.selectedSegmentIndex == 1)
-            && (selectedFolder == nil || (folderByID[item.id] ?? "") == selectedFolder)
-        }.sorted { a, b in
-          if pinned.contains(a.id) != pinned.contains(b.id) { return pinned.contains(a.id) }
-          return a.createdAt > b.createdAt
-        }
-      }
-    } catch {
-      conversations = []
-      showError("读取会话失败：\(error.localizedDescription)")
-    }
+    presenter.load(scope: .init(rawValue: scopeControl.selectedSegmentIndex) ?? .active,
+                   folder: selectedFolder, draftsOnly: draftsOnly)
+  }
+
+  func showHistoryError(_ description: String) { showError(description) }
+
+  func showHistory(_ index: ConversationIndex, rows: [ConversationRecord]) {
+    self.index = index
+    conversations = rows
+    archivedConversationIDs = index.archived
+    folderByID = index.folders
     selected.formIntersection(conversations.map(\.id))
     updateControls()
     tableView.reloadData()
@@ -81,10 +73,11 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
 
   private func updateControls() {
     let count = conversations.count
-    title = selecting ? "已选 \(selected.count) 项" : "聊天历史"
+    title = selecting ? "已选 \(selected.count) 项" : draftsOnly ? "草稿箱" : "聊天历史"
     let folder = selectedFolder.map { $0.isEmpty ? "未分类" : $0 } ?? "全部文件夹"
     summary.text = inTrash ? "\(count) 个会话 · 手动清空前保留，不包含在备份中" : "\(folder) · \(count) 个会话"
     empty.text = ["暂无会话", "暂无归档会话", "回收站为空"][scopeControl.selectedSegmentIndex]
+    if draftsOnly && !inTrash { empty.text = "暂无会话草稿" }
     empty.isHidden = count > 0
     actions.isHidden = !selecting
     actions.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -254,19 +247,19 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
     var content = cell.defaultContentConfiguration()
     content.text = conversations[indexPath.row].title
     let item = conversations[indexPath.row]
-    let date = Date(timeIntervalSince1970: deletedAt[item.id] ?? item.createdAt).formatted(
+    let date = Date(timeIntervalSince1970: index.timestamp(item)).formatted(
       date: .abbreviated, time: .shortened)
     let folder = folderByID[item.id]
     let location = folder.map { " · " + $0 } ?? ""
     let archive = archivedConversationIDs.contains(item.id) ? " · 已归档" : ""
-    content.secondaryText = inTrash ? "移入于 " + date + archive + location : date + location
+    content.secondaryText = inTrash ? "移入于 " + date + archive + location : (index.drafts.contains(item.id) ? "草稿 · " : "") + date + location
     content.secondaryTextProperties.numberOfLines = 2
     content.textProperties.font = .systemFont(ofSize: 16, weight: .medium)
     content.textProperties.numberOfLines = 2
     content.textProperties.color = Ink.onSurface
     content.secondaryTextProperties.color = Ink.onSurfaceVariant
     content.directionalLayoutMargins = .init(top: 20, leading: 16, bottom: 20, trailing: 8)
-    let pinned = ChatPreferences.strings("chat.pinned").contains(item.id)
+    let pinned = index.pinned.contains(item.id)
     cell.accessoryView = nil
     cell.accessibilityIdentifier = "history.thread." + item.id
     cell.accessibilityTraits = selecting && selected.contains(item.id) ? [.selected, .button] : .button
@@ -486,7 +479,7 @@ final class ConversationListViewController: UIViewController, UITableViewDataSou
     }
     do {
       try db.changeConversations(ids, change)
-      if replaceChat, let nav = navigationController {
+      if replaceChat, let nav = root?.navigationController {
         nav.setViewControllers([ChatViewController.newChat()] + Array(nav.viewControllers.dropFirst()), animated: false)
       }
       selecting = false

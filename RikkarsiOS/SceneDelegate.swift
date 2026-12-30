@@ -16,7 +16,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             root = ChatViewController(conversation:thread,provider:provider)
         }
 #endif
-        window.rootViewController = MaterialNavigation(rootViewController: root)
+        window.rootViewController = WorkspaceController(chat: root)
         window.makeKeyAndVisible()
         self.window = window
     }

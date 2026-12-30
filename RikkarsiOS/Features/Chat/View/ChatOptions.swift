@@ -56,6 +56,13 @@ final class FileOptionsPage: MaterialPage {
     }
     options.append(("doc", "上传文件", { $0.chooseImages() }))
     options.append(("waveform.circle", "语音模式", { $0.toggleVoiceMode() }))
+    options.append(("rectangle.split.2x1", "多模型对比", { $0.push(ComparisonPage(prompt: $0.inputViewBox.text)) }))
+    if chat.quickButton.isHidden {
+      options.append(("bolt", "快捷消息", { $0.quickMessages() }))
+    }
+    if chat.draftButton.isHidden && chat.draftButton.isEnabled {
+      options.append(("wand.and.stars", "回复草稿", { $0.generateDraft() }))
+    }
     for i in stride(from: 0, to: options.count, by: 3) {
       let row = UI.stack(axis: .horizontal, spacing: 16)
       row.distribution = .fillEqually
@@ -66,10 +73,10 @@ final class FileOptionsPage: MaterialPage {
         }
         let (symbol, name, perform) = options[j]
         let icon = UIImageView(image: UI.icon(symbol, 23))
-        icon.tintColor = Ink.onSurface
+        icon.tintColor = Ink.primary
         icon.contentMode = .center
-        icon.layer.cornerRadius = 8
-        icon.backgroundColor = Ink.surfaceContainer
+        icon.layer.cornerRadius = 18
+        icon.backgroundColor = Ink.surfaceBright
         icon.snp.makeConstraints { $0.height.equalTo(58) }
         let label = UI.label(name, 13)
         label.textAlignment = .center
@@ -92,7 +99,7 @@ final class FileOptionsPage: MaterialPage {
       action: @escaping (ChatViewController) -> Void
     ) -> UIButton {
       let button = UI.tile(symbol, name, detail) { [weak self] in self?.run(action) }
-      button.configuration?.background.backgroundColor = Ink.surfaceContainer
+      button.configuration?.background.backgroundColor = Ink.surfaceBright
       return button
     }
     let folders = (try? AppDatabase.shared.workspaces()) ?? []
@@ -148,7 +155,8 @@ final class FileOptionsPage: MaterialPage {
     add(item("archivebox", "压缩历史") { $0.compressionOptions() })
     add(item("rectangle.on.rectangle", "对话工具") { $0.openDrawer(right: true) })
     if #available(iOS 16.0, *) {
-      let height = CGFloat(490 + (folders.isEmpty ? 0 : 80) + (servers.isEmpty ? 0 : 62))
+      let extraRows = max(0, (options.count + 2) / 3 - 2)
+      let height = CGFloat(490 + extraRows * 92 + (folders.isEmpty ? 0 : 80) + (servers.isEmpty ? 0 : 62))
       sheetPresentationController?.detents = [.custom { min($0.maximumDetentValue, height) }, .large()]
     } else {
       sheetPresentationController?.detents = [.large()]

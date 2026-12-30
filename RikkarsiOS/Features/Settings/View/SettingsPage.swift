@@ -6,8 +6,11 @@ import UserNotifications
 @MainActor
 final class SettingsPage: MaterialPage {
   private lazy var search = UI.search("搜索设置", target: self, action: #selector(filter))
-  private var entries: [(UIView, String)] = []
-  private var headerViews: [UIView] = []
+  private struct Section {
+    let title: String
+    var entries: [(button: UIButton, keywords: String)] = []
+  }
+  private var sections: [Section] = []
   override func viewDidLoad() {
     super.viewDidLoad()
     title = "设置"
@@ -20,25 +23,24 @@ final class SettingsPage: MaterialPage {
   func reload() {
     clear()
     view.backgroundColor = Ink.surfaceContainer
-    entries.removeAll()
-    headerViews.removeAll()
+    sections = [Section(title: "")]
+    search.backgroundColor = Ink.surfaceBright
+    search.textColor = Ink.onSurface
     add(search)
-    func group(_ title: String) {
-      section(title)
-      if let header = column.arrangedSubviews.last { headerViews.append(header) }
-    }
+    func group(_ title: String) { sections.append(Section(title: title)) }
     func row(
       _ symbol: String, _ title: String, _ detail: String, _ id: String,
       _ action: @escaping (SettingsPage) -> Void
     ) {
-      let tile = UI.tile(symbol, title, detail, id: "settings." + id) { [weak self] in
+      let palette: [UIColor] = [Ink.primary, .systemTeal, .systemPurple, .systemOrange, .systemPink]
+      let tint = palette[sections[sections.count - 1].entries.count % palette.count]
+      let tile = UI.row(symbol, title, detail: detail, tint: tint, id: "settings." + id) { [weak self] in
         if let self { action(self) }
       }
-      entries.append((tile, title + detail + id))
-      add(tile)
+      sections[sections.count - 1].entries.append((tile, title + detail + id))
     }
     if (try? ChatPreferences.providers().isEmpty) == true {
-      row("exclamationmark.circle", "请配置API和模型", "你还没有配置API和模型，请先配置", "setup") {
+      row("exclamationmark.circle", "连接模型", "添加提供商并选择默认模型", "setup") {
         $0.push(ProviderSettingsViewController())
       }
     }
@@ -63,13 +65,13 @@ final class SettingsPage: MaterialPage {
     row("slider.horizontal.3", "偏好设置", "主题、通知、界面和常规设置", "preferences") {
       $0.push(PreferencesPage())
     }
-    row("person.2", "助手", "设置个性化助手 (智能体)", "assistants") { $0.push(AssistantListViewController()) }
+    row("person.2", "助手", "管理助手、提示词与工具", "assistants") { $0.push(AssistantListViewController()) }
     row("puzzlepiece.extension", "扩展管理", "管理提示词注入、技能等扩展", "extensions") {
       $0.push(ExtensionsPage())
     }
     group("模型与服务")
-    row("cube", "默认模型和提示词", "设置各个功能的默认模型", "model") { $0.push(ModelSettingsPage()) }
-    row("server.rack", "提供商", "配置AI提供商", "providers") { $0.push(ProviderSettingsViewController()) }
+    row("cube", "默认模型和提示词", "为翻译、摘要等任务选择模型", "model") { $0.push(ModelSettingsPage()) }
+    row("server.rack", "提供商", "管理服务地址、密钥与可用模型", "providers") { $0.push(ProviderSettingsViewController()) }
     row("photo.on.rectangle", "图像生成", "选择图像服务与模型", "images") {
       $0.push(ImageGenerationViewController())
     }
@@ -84,7 +86,7 @@ final class SettingsPage: MaterialPage {
     row("externaldrive", "数据备份", "备份和恢复应用数据", "backup") { $0.push(BackupPage()) }
     row("internaldrive", "存储管理", "会话、消息与本地附件", "storage") { $0.push(StoragePage()) }
     group("关于")
-    row("info.circle", "关于", "关于本APP", "about") { $0.push(AboutPage()) }
+    row("info.circle", "关于", "版本信息与开源许可", "about") { $0.push(AboutPage()) }
     row("list.bullet.rectangle", "请求日志", "查看本机请求记录", "logs") { $0.push(RequestLogPage()) }
     row("stethoscope", "诊断日志", "查看脱敏的本机运行诊断", "diagnostics") {
       $0.push(DiagnosticsViewController())
@@ -94,9 +96,21 @@ final class SettingsPage: MaterialPage {
 
   @objc private func filter() {
     let query = (search.text ?? "").trimmingCharacters(in: .whitespaces)
-    headerViews.forEach { $0.isHidden = !query.isEmpty }
-    entries.forEach {
-      $0.0.isHidden = !query.isEmpty && !$0.1.localizedCaseInsensitiveContains(query)
+    column.arrangedSubviews.dropFirst().forEach { $0.removeFromSuperview() }
+    var found = false
+    for group in sections {
+      let rows = group.entries.filter {
+        query.isEmpty || $0.keywords.localizedCaseInsensitiveContains(query)
+      }
+      if rows.isEmpty { continue }
+      if !group.title.isEmpty { section(group.title) }
+      add(UI.group(rows.map(\.button)))
+      found = true
+    }
+    if !found {
+      let empty = UI.emptyState("magnifyingglass", "未找到设置", "试试其他关键词")
+      empty.snp.makeConstraints { $0.height.equalTo(190) }
+      add(empty)
     }
   }
 }
@@ -181,7 +195,8 @@ final class PreferencesPage: MaterialPage {
         add(
           UI.tile(Ink.theme == index ? "checkmark.circle.fill" : "circle", name) { [weak self] in
             Ink.theme = index
-            (self?.navigationController as? MaterialNavigation)?.applyAppearance()
+            if let appWorkspace = self?.appWorkspace { appWorkspace.applyAppearance() }
+            else { (self?.navigationController as? MaterialNavigation)?.applyAppearance() }
             self?.reload()
           })
       }

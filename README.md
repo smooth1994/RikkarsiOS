@@ -4,6 +4,22 @@ RikkaRs 是一款用 Swift 和 UIKit 开发的原生 AI 聊天客户端。你可
 
 **最低部署版本为 iOS 15.0**。编译和启动应用无需配置模型密钥。发送消息前，请先准备可用的模型服务、模型 ID 和服务要求的凭据。
 
+## 4.0.0 导航与功能
+
+界面参考 [Cherry Studio 移动端](https://cherryai.com.cn/mobile) 和 [官方移动端项目](https://github.com/CherryHQ/cherry-studio-app) 的分区、模型对比和助手工作流。RikkaRs 使用原生 UIKit 实现，保留原有的 WCDB 数据、钥匙串、主题索引和左右抽屉。iPhone 主要入口在底部，支持新版系统导航的 iPad 会在顶部显示。
+
+| 入口 | 常用操作 |
+| --- | --- |
+| 对话 | 点标题下方的助手名切换助手，点模型按钮切换当前会话模型。点提问灵感会追加到现有草稿，不会发出请求。 |
+| 助手 | 点气泡开始聊天，点卡片管理助手。选择推荐模板后可编辑提示词和模型，保存后才会创建助手。 |
+| 工具 | 打开多模型对比、图像创作、翻译、快捷消息、提示词、技能和 MCP 服务。 |
+| 资料库 | 通过历史、草稿箱、收藏、搜索或最近对话返回原文。还可管理记忆、工作区和备份。 |
+| 设置 | 搜索服务名称或功能名，管理提供商、外观、语音、备份和日志。 |
+
+**多模型对比**可以从工具页、已配置模型的新聊天页或输入框左下角的加号进入。从聊天进入时只复制输入框文字。选择 2 至 3 个不同的提供商与模型组合，点击「开始对比」才会发出独立请求，可能分别计费。对比不附带当前聊天历史、附件、助手记忆或工具。一个请求出错不会中断其他请求。点击「继续对话」会停止仍在生成的其他回答，把本轮问题、所选回答、模型及用量作为新会话保存。离开对比页不会将未选回答写入历史。
+
+**草稿**保存在设备上。未发出第一条消息时，每个助手保留一份文字草稿，重新选择该助手即可恢复。第一条消息写入数据库后，草稿改为按会话保存。「资料库 → 草稿箱」列出已有会话的文字草稿，可切换到已归档列表。附件、语音和发送队列不会随文字草稿持久化。
+
 ## 快速运行
 
 在 macOS 上准备 Xcode、iOS 模拟器和 CocoaPods。项目使用过的构建环境为 Xcode 26.6 和 CocoaPods 1.17.0。依赖版本见 [Podfile.lock](Podfile.lock)。
@@ -19,11 +35,11 @@ open RikkarsiOS.xcworkspace
 
 ## 发出第一条消息
 
-1. 打开左侧抽屉，进入 **设置 → 提供商 → 添加提供商**。也可以从新聊天左下角的模型面板进入提供商配置。
+1. 进入 **设置 → 提供商 → 添加提供商**。首次使用也可以点新聊天页的「连接模型」。
 2. 选择提供商预设，核对自动填入的名称和 API 根地址。使用自定义服务时，手动选择协议并填写地址。输入 API Key，点击 **获取模型列表** 选择默认模型，也可以手动填写模型 ID。按需点击 **测试连接**，确认后会发出一次可能计费的短请求。最后点击 **保存**。
 
    **高级设置** 默认收起，包含标签、键值对形式的额外请求头和 JSON 附加参数。附加参数也用于图片生成。API Key 请填在独立的密钥栏。温度和 Top P 可在助手编辑页通过滑块调整或恢复默认。
-3. 返回聊天页，选择刚配置的模型，核对标题下的助手、模型和提供商。
+3. 返回聊天页，选择刚配置的模型，核对标题下的助手和输入区的模型。
 4. 发送「请只回复 OK」。收到回复后，再尝试附件、工具调用等依赖模型能力的功能。
 
 ### API 根地址怎么填
@@ -62,11 +78,17 @@ open RikkarsiOS.xcworkspace
 
 | 目录 | 主要职责 |
 | --- | --- |
-| [Base](RikkarsiOS/Base/) | 主题、导航、弹窗和助手编辑页面 |
+| [Navigation](RikkarsiOS/Navigation/) | 五个导航栈、当前聊天路由与跨页面跳转 |
+| [DesignSystem](RikkarsiOS/DesignSystem/) | 主题、列表、分组、导航栏和弹窗 |
+| [Features/Assistants](RikkarsiOS/Features/Assistants/) | 助手模板、列表和编辑 |
+| [Features/Comparison](RikkarsiOS/Features/Comparison/) | 多模型并发、取消、逐个结果展示与继续对话 |
+| [Features/History](RikkarsiOS/Features/History/) | 会话索引、草稿和文件夹筛选、批量管理 |
+| [Features/Library](RikkarsiOS/Features/Library/) | 资料库、收藏与统计 |
+| [Features/Settings](RikkarsiOS/Features/Settings/) | 搜索与设置分组 |
 | [Core](RikkarsiOS/Core/) | WCDB 数据访问、偏好设置、聊天备份和 Android 数据导入 |
 | [Features/Chat](RikkarsiOS/Features/Chat/) | 消息收发、上下文、提示词、工具调用和回复渲染 |
 | [Features/Providers](RikkarsiOS/Features/Providers/) | 提供商配置、协议适配、模型选择和配置交换 |
-| [Features/Home](RikkarsiOS/Features/Home/) | 抽屉、资料页和设置入口 |
+| [Features/Home](RikkarsiOS/Features/Home/) | 首页灵感、最近对话、左右抽屉和工具入口 |
 | [Features/Extensions](RikkarsiOS/Features/Extensions/) | 原生扩展功能和记忆修订历史 |
 | [Utils](RikkarsiOS/Utils/) | 钥匙串、文档 OCR、日历授权和正则替换等通用工具 |
 
@@ -103,5 +125,7 @@ xcodebuild -workspace RikkarsiOS.xcworkspace \
 | 请求返回 404 | 核对协议和根地址，检查版本前缀是否遗漏，聊天路径是否重复。 |
 | 导入配置后提示未授权 | 在提供商编辑页重新填写对应服务的 API Key。 |
 | 切换模型后旧会话仍使用原模型 | 检查当前会话的模型选择，以及助手是否绑定了特定模型。 |
+
+UI 自动化使用独立的测试数据库和本地模型响应。建议在专用模拟器运行，因为测试启动会重置该模拟器中的测试数据和部分应用偏好。
 
 更多功能验收场景见 [iOS 重建与验收记录](MIGRATION_PLAN.md)。该历史记录中的 iOS 17.0 是当时的部署目标，当前工程和 Podfile 已调整为 iOS 15.0。

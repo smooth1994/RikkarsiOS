@@ -51,7 +51,8 @@ final class RikkarsiOSUITests: XCTestCase {
     @MainActor
     func testChatIsRootAndDrawerOpensSettings() {
         let app = launch()
-        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        XCTAssertTrue(app.tabBars.firstMatch.exists)
+        XCTAssertTrue(app.buttons["welcome.starter.0"].exists)
         XCTAssertTrue(app.staticTexts["新聊天"].exists)
         capture(app,"New chat")
         app.buttons["chat.drawer"].tap()
@@ -420,5 +421,95 @@ extension RikkarsiOSUITests {
         app.buttons["全部会话"].tap()
         XCTAssertTrue(other.waitForExistence(timeout: 4))
         XCTAssertFalse(first.exists)
+    }
+}
+
+extension RikkarsiOSUITests {
+    @MainActor func testWorkspaceKeepsDraftAndStartsAssistant() {
+        let app = launch()
+        app.buttons["welcome.next"].tap()
+        XCTAssertTrue(app.buttons["中英互译"].exists)
+        app.buttons["welcome.starter.0"].tap()
+        let input = app.textViews["chat.composer"]
+        XCTAssertTrue((input.value as? String)?.contains("翻译") == true)
+        app.buttons["chat.hideKeyboard"].tap()
+        app.tabBars.buttons["tab.tools"].tap()
+        XCTAssertTrue(app.buttons["tools.compare"].waitForExistence(timeout: 4))
+        capture(app, "Tools home")
+        app.tabBars.buttons["tab.assistants"].tap()
+        let start = app.buttons["assistant.start.default-assistant"]
+        XCTAssertTrue(start.waitForExistence(timeout: 4))
+        capture(app, "Assistant home")
+        start.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        XCTAssertTrue((input.value as? String)?.contains("翻译") == true)
+    }
+
+    @MainActor func testLibraryDraftFilterAndReturnToThread() {
+        let app = launch(true)
+        let input = app.textViews["chat.composer"]
+        input.tap()
+        input.typeText("later")
+        app.buttons["chat.hideKeyboard"].tap()
+        app.tabBars.buttons["tab.library"].tap()
+        let drafts = app.buttons["library.drafts"]
+        XCTAssertTrue(drafts.waitForExistence(timeout: 4))
+        capture(app, "Library")
+        drafts.tap()
+        let thread = app.cells["history.thread.sample-thread"]
+        XCTAssertTrue(thread.waitForExistence(timeout: 4))
+        thread.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        XCTAssertEqual(input.value as? String, "later")
+    }
+
+    @MainActor func testCompareAndContinueOnSelectedModel() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--sample-stream", "--compare"]
+        app.launch()
+        let compare = app.buttons["welcome.compare"]
+        XCTAssertTrue(compare.waitForExistence(timeout: 6))
+        compare.tap()
+        app.buttons["compare.add"].tap()
+        let second = app.cells["model.deepseek-chat"]
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        second.tap()
+        XCTAssertTrue(app.buttons["compare.model.1"].waitForExistence(timeout: 5))
+        let input = app.textViews["compare.prompt"]
+        input.tap()
+        input.typeText("hello")
+        let submit = app.buttons["compare.submit"]
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
+        let chosen = app.buttons["compare.continue.1"]
+        XCTAssertTrue(chosen.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["compare.continue.0"].waitForExistence(timeout: 4))
+        if !chosen.isHittable { app.swipeUp() }
+        capture(app, "Compare answers")
+        chosen.tap()
+        let reply = app.textViews["message.body.assistant"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertEqual(reply.value as? String, "收到消息")
+        XCTAssertTrue((app.buttons["chat.model"].value as? String)?.contains("deepseek-chat") == true)
+        XCTAssertEqual(app.textViews.matching(identifier: "message.body.user").count, 1)
+        XCTAssertEqual(app.textViews.matching(identifier: "message.body.assistant").count, 1)
+    }
+}
+
+extension RikkarsiOSUITests {
+    @MainActor func testCreateAssistantFromTemplate() {
+        let app = launch()
+        app.tabBars.buttons["tab.assistants"].tap()
+        let template = app.cells["assistant.template.文字编辑"]
+        XCTAssertTrue(template.waitForExistence(timeout: 5))
+        template.tap()
+        let save = app.navigationBars.buttons["保存"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        let start = app.buttons["与文字编辑对话"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        start.tap()
+        XCTAssertTrue(app.textViews["chat.composer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH '文字编辑'")).firstMatch.exists)
     }
 }

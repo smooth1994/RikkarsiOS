@@ -15,7 +15,7 @@ final class GlobalSearchViewController: UIViewController, UITableViewDataSource,
   private var indexing: Task<Void, Never>?
   private var matching: Task<Void, Never>?
   private var root: ChatViewController? {
-    (navigationController?.viewControllers.first as? ChatViewController)
+    activeChat
   }
 
   deinit {
@@ -38,7 +38,7 @@ final class GlobalSearchViewController: UIViewController, UITableViewDataSource,
     navigationItem.rightBarButtonItems?.first?.accessibilityLabel = "排序"
     navigationItem.rightBarButtonItems?.last?.accessibilityLabel = "重建索引"
     search.accessibilityIdentifier = "search.query"
-    scopes.selectedSegmentTintColor = Ink.primaryContainer
+    UI.styleSegments(scopes)
     scopes.selectedSegmentIndex = 0
     scopes.setEnabled(root?.isPersisted == true, forSegmentAt: 2)
     scopes.addTarget(self, action: #selector(filter), for: .valueChanged)

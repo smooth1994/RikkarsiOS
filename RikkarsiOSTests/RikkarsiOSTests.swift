@@ -1098,3 +1098,114 @@ extension RikkarsiOSTests {
         XCTAssertEqual(SearchRecord.body("{普通消息}"), "{普通消息}")
     }
 }
+
+extension RikkarsiOSTests {
+    @MainActor func testComparisonValidationAndFailureIsolation() async throws {
+        let a = ProviderRecord(id: "one", name: "A", baseURL: "https://example.invalid", model: "model", createdAt: 0)
+        let b = ProviderRecord(id: "two", name: "B", baseURL: "https://example.invalid", model: "model", createdAt: 1)
+        var calls: [String] = []
+        let session = ComparisonSession { provider, prompt, delta in
+            calls.append(provider.id)
+            XCTAssertEqual(prompt, "测试")
+            if provider.id == "one" {
+                try await Task.sleep(nanoseconds: 80_000_000)
+                XCTAssertEqual(calls.count, 2)
+                delta("本地")
+                return ChatCompletionResult(text: "本地回答", toolCalls: [])
+            }
+            throw URLError(.notConnectedToInternet)
+        }
+        XCTAssertThrowsError(try session.start("  ", models: [a,b]))
+        XCTAssertThrowsError(try session.start("测试", models: [a]))
+        XCTAssertThrowsError(try session.start("测试", models: [a,b,b,a]))
+        XCTAssertThrowsError(try session.start("测试", models: [a,a]))
+        XCTAssertTrue(calls.isEmpty)
+        try session.start(" 测试 ", models: [a,b])
+        try await waitUntil { !session.running }
+        XCTAssertEqual(session.answers[0].text, "本地回答")
+        XCTAssertNotNil(session.answers[0].completion)
+        XCTAssertNil(session.answers[1].completion)
+        XCTAssertNotNil(session.answers[1].failure)
+    }
+
+    @MainActor func testComparisonCancellationRejectsLateDeltas() async throws {
+        let a = ProviderRecord(id: "p", name: "A", baseURL: "", model: "model-a", createdAt: 0)
+        var b = a
+        b.model = "model-b"
+        let session = ComparisonSession { _, prompt, delta in
+            if prompt == "first" {
+                delta("partial")
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                delta("stale")
+            }
+            return ChatCompletionResult(text: prompt, toolCalls: [])
+        }
+        try session.start("first", models: [a,b])
+        try await waitUntil { session.answers.allSatisfy { $0.text == "partial" } }
+        session.stop()
+        XCTAssertFalse(session.running)
+        XCTAssertTrue(session.answers.allSatisfy { $0.failure == "已停止" && $0.completion == nil })
+        try session.start("next", models: [b,a])
+        try await waitUntil { !session.running }
+        XCTAssertEqual(session.answers.map(\.text), ["next", "next"])
+        XCTAssertEqual(session.answers.map(\.model.model), ["model-b", "model-a"])
+    }
+
+    @MainActor func testComparisonContinuationStoresOnlySelectedAnswer() throws {
+        let model = ProviderRecord(id: UUID().uuidString, name: "local", baseURL: "https://example.invalid",
+                                   model: "selected", createdAt: 0)
+        let db = AppDatabase.shared
+        let answer = ChatCompletionResult(reasoning: "details", model: "reported", tokens: 33, text: "chosen", toolCalls: [])
+        let thread = try db.saveComparison(question: "question\nsecond line", provider: model, answer: answer)
+        defer { try? db.deleteConversation(id: thread.id) }
+        XCTAssertEqual(thread.title, "question")
+        let messages = try db.messages(for: thread.id)
+        XCTAssertEqual(messages.map(\.content), ["question\nsecond line", "chosen"])
+        XCTAssertEqual(messages.map(\.role), ["user", "assistant"])
+        let reply = try XCTUnwrap(messages.last)
+        let metadata = try XCTUnwrap(db.messageInfo(for: thread.id)[reply.id])
+        XCTAssertEqual(metadata.reportedModel, "reported")
+        XCTAssertEqual(metadata.model, "selected")
+        XCTAssertEqual(metadata.tokens, 33)
+        XCTAssertEqual(metadata.reasoning, "details")
+        XCTAssertEqual(try db.conversations().first(where: { $0.id == thread.id })?.selectedModel, "selected")
+    }
+
+    @MainActor func testAssistantDraftIsolationAndCommit() throws {
+        final class View: ComposerView {
+            var value = ""
+            func displayDraft(_ text: String) { value = text }
+        }
+        let key = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let store = DraftStore(defaults: defaults)
+        let view = View()
+        let presenter = ComposerPresenter(view: view, scope: .newChat(assistantID: nil), store: store)
+        presenter.changed("default")
+        presenter.switchAssistant("other")
+        XCTAssertEqual(view.value, "")
+        presenter.changed("another")
+        presenter.switchAssistant(nil)
+        XCTAssertEqual(view.value, "default")
+        presenter.didPersist(threadID: "saved")
+        XCTAssertEqual(store.read(.newChat(assistantID: nil)), "")
+        XCTAssertEqual(store.read(.newChat(assistantID: "other")), "another")
+        presenter.changed("follow up")
+        XCTAssertEqual(store.read(.conversation("saved")), "follow up")
+        presenter.changed("  ")
+        XCTAssertNil(defaults.string(forKey: "draft.saved"))
+    }
+
+    @MainActor func testActivityOrderArchiveDraftAndFolderFilters() {
+        let rows = ["a", "b", "c", "d"].enumerated().map { i, id in
+            ConversationRecord(id: id, title: id, providerID: "", createdAt: Double(i))
+        }
+        let index = ConversationIndex(threads: rows, archived: ["d"], folders: ["a":"travel","b":"travel"],
+                                      pinned: ["b"], drafts: ["a", "c", "d"], activity: ["a":100])
+        XCTAssertEqual(index.visible().map(\.id), ["b", "a", "c"])
+        XCTAssertEqual(index.visible(prioritizePins: false).map(\.id), ["a","c","b"])
+        XCTAssertEqual(index.visible(folder: "travel", draftsOnly: true).map(\.id), ["a"])
+        XCTAssertEqual(index.visible(archived: true, draftsOnly: true).map(\.id), ["d"])
+    }
+}

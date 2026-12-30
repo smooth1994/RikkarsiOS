@@ -25,7 +25,7 @@ extension ChatViewController {
             let (branch, assistantID) = try AppDatabase.shared.createConversationBranch(from: conversation.id, through: messageID)
             let branchAssistant = (try AppDatabase.shared.assistants()).first { $0.id == assistantID }
             let next = ChatViewController(conversation: branch, provider: provider, assistant: branchAssistant)
-            navigationController?.pushViewController(next, animated: true)
+            showChat(next)
             return next
         } catch { showError("创建分支失败：\(error.localizedDescription)"); return nil }
     }

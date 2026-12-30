@@ -28,14 +28,14 @@ extension ChatViewController {
     view.addSubview(backdrop)
     backdrop.snp.makeConstraints { $0.edges.equalToSuperview() }
     reloadImages()
-    let drawer = UI.button("line.3.horizontal", "打开会话抽屉", id: "chat.drawer", side: 48, size: 21) {
+    let drawer = UI.button("sidebar.left", "打开会话抽屉", id: "chat.drawer", side: 44, size: 19) {
       [weak self] in self?.openDrawer()
     }
-    let preview = UI.button("list.bullet", "对话预览", id: "chat.preview", side: 48, size: 20) {
+    let preview = UI.button("list.bullet", "对话预览", id: "chat.preview", side: 44, size: 19) {
       [weak self] in self?.togglePreview()
     }
-    let newChat = UI.button("plus.bubble", "新建对话", id: "home.newConversation", side: 48, size: 20) {
-      [weak self] in self?.startNew()
+    let newChat = UI.button("square.and.pencil", "新建对话", id: "home.newConversation", side: 44, size: 19) {
+      [weak self] in self?.newConversationTapped()
     }
     retryButton = UI.button("arrow.clockwise", "重试", id: "chat.retry", side: 36) { [weak self] in
       self?.retryLastRequest()
@@ -44,7 +44,7 @@ extension ChatViewController {
     let heading = UI.stack([titleLabel, subtitleLabel], spacing: 3)
     heading.isUserInteractionEnabled = true
     heading.addGestureRecognizer(
-      UITapGestureRecognizer(target: self, action: #selector(renameChat)))
+      UITapGestureRecognizer(target: self, action: #selector(openHeading)))
     heading.addGestureRecognizer(
       UILongPressGestureRecognizer(target: self, action: #selector(headerHeld)))
     [titleLabel, subtitleLabel].forEach {
@@ -53,7 +53,9 @@ extension ChatViewController {
     barButtons = [drawer, preview, newChat, retryButton]
     let items = UI.stack(
       [drawer, heading, retryButton, preview, newChat], axis: .horizontal, spacing: 0)
-    items.setCustomSpacing(10, after: drawer)
+    [drawer, newChat].forEach { UI.card($0, radius: 22) }
+    items.setCustomSpacing(14, after: drawer)
+    items.setCustomSpacing(5, after: preview)
     topBar.addSubview(items)
     view.addSubview(topBar)
     topBar.snp.makeConstraints {
@@ -61,37 +63,40 @@ extension ChatViewController {
       $0.height.equalTo(64)
     }
     items.snp.makeConstraints {
-      $0.edges.equalToSuperview().inset(UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 4))
+      $0.edges.equalToSuperview().inset(UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16))
     }
 
     transcriptScrollView.alwaysBounceVertical = true
     transcriptScrollView.keyboardDismissMode = .interactive
     transcriptScrollView.showsVerticalScrollIndicator = false
     messageStack.axis = .vertical
-    messageStack.spacing = 12
+    messageStack.spacing = 22
     transcriptScrollView.addSubview(messageStack)
     view.addSubview(transcriptScrollView)
     view.addSubview(composer)
-    composer.layer.cornerRadius = 20
-    composer.layer.borderWidth = 1
-    composer.clipsToBounds = true
+    UI.card(composer, radius: 26, elevated: true)
+    composer.layer.borderWidth = 0.6
     composer.snp.makeConstraints {
-      $0.leading.trailing.equalTo(view.safeAreaLayoutGuide).inset(8)
-      $0.bottom.equalTo(view.keyboardLayoutGuide.snp.top).offset(-8)
+      $0.centerX.equalTo(view.safeAreaLayoutGuide)
+      $0.width.equalTo(view.safeAreaLayoutGuide).offset(-28).priority(999)
+      $0.width.lessThanOrEqualTo(740)
+      $0.bottom.equalTo(view.keyboardLayoutGuide.snp.top).offset(-9)
+      $0.bottom.lessThanOrEqualTo(view.safeAreaLayoutGuide).offset(-9)
     }
     transcriptScrollView.snp.makeConstraints {
       $0.top.equalTo(topBar.snp.bottom)
-      $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+      $0.centerX.equalTo(composer)
+      $0.width.equalTo(composer).offset(28)
       $0.bottom.equalTo(composer.snp.top)
     }
     messageStack.snp.makeConstraints {
       $0.edges.equalTo(transcriptScrollView.contentLayoutGuide).inset(
-        UIEdgeInsets(top: 16, left: 16, bottom: 32, right: 16))
-      $0.width.equalTo(transcriptScrollView.frameLayoutGuide).offset(-32)
+        UIEdgeInsets(top: 12, left: 18, bottom: 24, right: 18))
+      $0.width.equalTo(transcriptScrollView.frameLayoutGuide).offset(-36)
     }
     composer.addSubview(chrome)
     chrome.snp.makeConstraints {
-      $0.edges.equalToSuperview().inset(UIEdgeInsets(top: 4, left: 8, bottom: 5, right: 8))
+      $0.edges.equalToSuperview().inset(UIEdgeInsets(top: 4, left: 9, bottom: 8, right: 9))
     }
     queuePanel.isHidden = true
     chrome.addArrangedSubview(queuePanel)
@@ -103,31 +108,36 @@ extension ChatViewController {
     inputViewBox.isScrollEnabled = false
     inputViewBox.delegate = self
     inputViewBox.backgroundColor = .clear
-    inputViewBox.textContainerInset = UIEdgeInsets(top: 16, left: 11, bottom: 16, right: 6)
+    inputViewBox.textContainerInset = UIEdgeInsets(top: 13, left: 6, bottom: 12, right: 6)
     inputViewBox.accessibilityIdentifier = "chat.composer"
-    inputViewBox.accessibilityLabel = "输入消息与AI聊天"
+    inputViewBox.accessibilityLabel = "输入消息"
     inputViewBox.snp.makeConstraints {
       self.inputHeightConstraint = $0.height.equalTo(minimumComposerTextHeight).constraint
     }
-    inputPlaceholder.text = "输入消息与AI聊天"
+    inputPlaceholder.text = "有什么想问的？"
     inputPlaceholder.font = inputViewBox.font
     inputViewBox.addSubview(inputPlaceholder)
-    inputPlaceholder.snp.makeConstraints { $0.top.leading.equalToSuperview().inset(16) }
+    inputPlaceholder.snp.makeConstraints { $0.top.equalToSuperview().inset(13); $0.leading.equalToSuperview().inset(11) }
     expandButton = UI.button(
       "arrow.up.left.and.arrow.down.right", "全屏编辑", id: "chat.expand", side: 38
     ) { [weak self] in self?.expandDraft() }
     expandButton.isHidden = true
-    let quick = UI.button("bolt", "快捷消息", id: "chat.quick", side: 34) { [weak self] in
+    dismissKeyboardButton = UI.button("keyboard.chevron.compact.down", "收起键盘", id: "chat.hideKeyboard", side: 40) {
+      [weak self] in self?.inputViewBox.resignFirstResponder()
+    }
+    dismissKeyboardButton.isHidden = true
+    quickButton = UI.button("bolt", "快捷消息", id: "chat.quick", side: 40, size: 18) { [weak self] in
       self?.quickMessages()
     }
-    quick.isHidden = TextLibrary.load("quick").isEmpty
-    chrome.addArrangedSubview(
-      UI.stack([quick, inputViewBox, expandButton], axis: .horizontal, spacing: 0))
-
-    modelButton = UI.button("cube", "选择模型", id: "chat.model", side: 40) { [weak self] in
-      self?.pickModel()
-    }
-    searchButton = UI.button("globe", "联网搜索", id: "chat.search", side: 36) { [weak self] in
+    chrome.addArrangedSubview(UI.stack([inputViewBox, expandButton, dismissKeyboardButton], axis: .horizontal, spacing: 0))
+    modelButton = UI.pill("选择模型", selected: true) { [weak self] in self?.pickModel() }
+    modelButton.accessibilityIdentifier = "chat.model"
+    modelButton.accessibilityLabel = "选择模型"
+    modelButton.configuration?.contentInsets = .init(top: 8, leading: 10, bottom: 8, trailing: 10)
+    modelButton.configuration?.titleLineBreakMode = .byTruncatingTail
+    modelButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    modelButton.snp.makeConstraints { $0.width.lessThanOrEqualTo(210) }
+    searchButton = UI.button("globe", "联网搜索", id: "chat.search", side: 40, size: 18) { [weak self] in
       self?.toggleWebSearch()
     }
     reasoningButton = UI.button("brain", "推理强度", id: "chat.reasoning", side: 36) { [weak self] in
@@ -145,22 +155,21 @@ extension ChatViewController {
     voiceButton.accessibilityLabel = "语音输入"
     voiceButton.addTarget(self, action: #selector(toggleVoiceInput), for: .touchUpInside)
     [voiceButton, attachButton].forEach { button in
-      button.snp.makeConstraints { $0.width.height.equalTo(34) }
+      button.snp.makeConstraints { $0.width.height.equalTo(40) }
     }
     sendButton.accessibilityIdentifier = "chat.send"
-    sendButton.layer.cornerRadius = 16
+    sendButton.layer.cornerRadius = 19
     sendButton.addTarget(self, action: #selector(send), for: .touchUpInside)
     sendButton.addGestureRecognizer(
       UILongPressGestureRecognizer(target: self, action: #selector(sendOnly)))
-    sendButton.snp.makeConstraints { $0.width.height.equalTo(32) }
-    let left = UI.horizontalScroll(
-      UI.stack([modelButton, searchButton, reasoningButton], axis: .horizontal, spacing: 2),
-      height: 40)
+    sendButton.snp.makeConstraints { $0.width.height.equalTo(38) }
+    let left = UI.stack([modelButton, searchButton, reasoningButton, quickButton, draftButton, UIView()],
+                        axis: .horizontal, spacing: 2)
     queueButton = UI.button("text.badge.plus", "加入队列", id: "chat.enqueue", side: 32) {
       [weak self] in self?.enqueue()
     }
     let toolbar = UI.stack(
-      [left, draftButton, attachButton, voiceButton, queueButton, sendButton], axis: .horizontal,
+      [attachButton, left, voiceButton, queueButton, sendButton], axis: .horizontal,
       spacing: 4)
     toolbar.isLayoutMarginsRelativeArrangement = true
     toolbar.layoutMargins = .init(top: 0, left: 4, bottom: 0, right: 4)
@@ -176,7 +185,7 @@ extension ChatViewController {
   func applyChatAppearance() {
     view.backgroundColor = Ink.surface
     view.tintColor = Ink.primary
-    composer.backgroundColor = Ink.surfaceContainerLow
+    composer.backgroundColor = Ink.surfaceBright
     composer.layer.borderColor =
       Ink.outlineVariant.withAlphaComponent(0.6).resolvedColor(with: traitCollection).cgColor
     titleLabel.textColor = Ink.onSurface
@@ -184,32 +193,35 @@ extension ChatViewController {
     inputViewBox.textColor = Ink.onSurface
     inputPlaceholder.textColor = Ink.onSurfaceVariant
     inputViewBox.returnKeyType = ChatPreferences.flag("chat.sendOnEnter") ? .send : .default
-    (barButtons + [attachButton, voiceButton, modelButton, expandButton, draftButton]).forEach {
+    (barButtons + [attachButton, voiceButton, modelButton, expandButton, dismissKeyboardButton, quickButton, draftButton]).forEach {
       $0.tintColor = Ink.onSurface
     }
-    if let row = chrome.arrangedSubviews[2] as? UIStackView {
-      row.arrangedSubviews.first?.isHidden = TextLibrary.load("quick").isEmpty
-    }
+    modelButton.configuration?.baseForegroundColor = Ink.onPrimaryContainer
+    modelButton.configuration?.background.backgroundColor = Ink.primaryContainer
+  }
+
+  @objc private func openHeading() {
+    if cachedMessages.isEmpty { pickAssistant() }
+    else { renameChat() }
   }
 
   func refreshHeader() {
+    let isNew = cachedMessages.isEmpty && !isPersisted
+    barButtons.first(where: { $0.accessibilityIdentifier == "chat.preview" })?.isHidden = isNew
     titleLabel.text = conversation.title.isEmpty ? "新聊天" : conversation.title
     let capabilities = ModelCapabilities.load(provider)
-    subtitleLabel.text =
-      isCompressingContext
-      ? "正在压缩上下文…"
-      : (provider.id.isEmpty
-        ? "选择模型" : "\(assistant?.name ?? "默认助手") / \(capabilities.displayName) (\(provider.name))")
-    subtitleLabel.isHidden = provider.id.isEmpty && !isCompressingContext
-    modelButton.setImage(
-      provider.id.isEmpty ? UI.icon("cube", 20) : UI.logo(provider.model, size: 24), for: .normal)
-    modelButton.accessibilityValue = provider.model
+    subtitleLabel.text = isCompressingContext ? "正在压缩上下文…" :
+      (assistant?.name ?? "默认助手") + (isNew ? " ›" : (provider.id.isEmpty ? "" : " · " + provider.name))
+    let model = provider.id.isEmpty ? "选择模型" : capabilities.displayName
+    modelButton.configuration?.title = model
+    modelButton.configuration?.image = provider.id.isEmpty ? UI.icon("cube", 15) : UI.logo(provider.model, size: 17)
+    modelButton.accessibilityValue = provider.id.isEmpty ? nil : "\(model) · \(provider.name)"
     let search = useWebSearch
     searchButton.tintColor = search ? Ink.primary : Ink.onSurface
     searchButton.backgroundColor = search ? Ink.primaryContainer : .clear
-    searchButton.layer.cornerRadius = 18
+    searchButton.layer.cornerRadius = 20
     searchButton.accessibilityValue = search ? "已启用" : "已关闭"
-    reasoningButton.isHidden = !capabilities.reasoning
+    updateToolVisibility(reasoning: capabilities.reasoning)
     reasoningButton.tintColor =
       UserDefaults.standard.string(forKey: "reasoning." + provider.id) == nil
       ? Ink.onSurface : Ink.primary
@@ -263,22 +275,35 @@ extension ChatViewController {
     let filled =
       !inputViewBox.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       || !pendingImages.isEmpty || !pendingMedia.isEmpty || !pendingDocumentContext.isEmpty
-    queueButton.isHidden = !filled || !generating || isProcessingAttachments
-    sendButton.isEnabled = generating || (!busy && filled)
+    let hasReply = cachedMessages.contains { $0.role == "assistant" }
+    let controls = ComposerPresenter.Controls(filled: filled, generating: generating, busy: busy,
+      processing: isProcessingAttachments, queued: !queue.isEmpty, hasReply: hasReply, drafting: draftTask != nil)
+    queueButton.isHidden = !controls.canEnqueue
+    sendButton.isEnabled = controls.canSend
     sendButton.accessibilityLabel = generating ? "停止生成" : "发送"
     sendButton.setImage(UI.icon(generating ? "stop.fill" : "arrow.up", 17), for: .normal)
     sendButton.backgroundColor =
       generating
-      ? Ink.errorContainer : sendButton.isEnabled ? Ink.primary : Ink.surfaceContainerHigh
+      ? Ink.errorContainer : sendButton.isEnabled ? Ink.primary : Ink.primaryContainer
     sendButton.tintColor =
       generating
       ? Ink.onErrorContainer
-      : sendButton.isEnabled ? Ink.onPrimary : Ink.onSurface.withAlphaComponent(0.45)
-    modelButton.isEnabled = !busy && queue.isEmpty
-    draftButton.isEnabled =
-      draftTask != nil || (!busy && cachedMessages.contains { $0.role == "assistant" })
+      : sendButton.isEnabled ? Ink.onPrimary : Ink.onPrimaryContainer
+    modelButton.isEnabled = controls.canPickModel
+    draftButton.isEnabled = controls.canDraft
+    updateToolVisibility(reasoning: ModelCapabilities.load(provider).reasoning)
     draftButton.setImage(UI.icon(draftTask == nil ? "wand.and.stars" : "xmark", 18), for: .normal)
     attachButton.isEnabled = !isProcessingAttachments
+  }
+
+  // Reserve one contextual slot next to web search. The + sheet also exposes the
+  // shortcuts so a long model name never pushes a control off a narrow screen.
+  private func updateToolVisibility(reasoning: Bool) {
+    let drafting = draftTask != nil
+    let occupied = !queueButton.isHidden
+    reasoningButton.isHidden = !reasoning || occupied || drafting
+    draftButton.isHidden = !drafting && (reasoning || occupied || !draftButton.isEnabled)
+    quickButton.isHidden = occupied || !reasoningButton.isHidden || !draftButton.isHidden
   }
 
   @objc func edgeSwipe(_ gesture: UIScreenEdgePanGestureRecognizer) {
@@ -320,20 +345,29 @@ extension ChatViewController {
     }
   }
 
-  func startNew(assistant: AssistantRecord? = nil) {
-    guard !busy else {
-      notice("请先停止当前任务")
+  private func newConversationTapped() {
+    guard !isPersisted, !busy, !inputViewBox.text.isEmpty else {
+      startNew()
       return
     }
+    confirm("清空草稿并新建对话？", detail: "当前助手未发送的文字、附件和会话设置将被清除。",
+            button: "新建对话") { [weak self] in
+      guard let self, !self.busy else { return }
+      self.composerPresenter.changed("")
+      ChatPreferences.removeConversationSettings(self.conversation.id)
+      self.showChat(Self.newChat())
+    }
+  }
+
+  func startNew(assistant: AssistantRecord? = nil) {
     confirmSwitch { [weak self] in
       if let assistant { UserDefaults.standard.set(assistant.id, forKey: "chat.assistant") }
-      self?.navigationController?.setViewControllers(
-        [Self.newChat(assistant: assistant)], animated: false)
+      self?.showChat(Self.newChat(assistant: assistant))
     }
   }
 
   func confirmSwitch(_ action: @escaping () -> Void) {
-    let presenter = navigationController?.topViewController ?? self
+    let presenter = appWorkspace?.visiblePage ?? navigationController?.topViewController ?? self
     guard !busy else {
       presenter.notice("请先停止当前任务")
       return
@@ -344,13 +378,13 @@ extension ChatViewController {
       action()
     }
     if (isNew
-      && (!inputViewBox.text.isEmpty || overridePrompt != nil || assistantAvatar != nil
+      && (overridePrompt != nil || assistantAvatar != nil
         || backdrop.image != nil))
       || !pendingMedia.isEmpty || !pendingDocumentContext.isEmpty || !pendingImages.isEmpty
       || !queue.isEmpty
     {
       presenter.confirm(
-        "切换会话并放弃未保存的内容？", detail: "未发送的附件、队列及新会话草稿会被清除。", button: "切换", action: proceed)
+        "切换会话并放弃未保存的内容？", detail: "未发送的附件、队列及新会话设置会被清除。文字草稿会保留。", button: "切换", action: proceed)
     } else {
       proceed()
     }
@@ -377,7 +411,7 @@ extension ChatViewController {
   }
 
   func pickModel() {
-    guard !busy else { return }
+    guard !busy, queue.isEmpty else { return }
     let picker = ModelPicker(current: provider) { [weak self] selected in
       guard let self else { return }
       do {
@@ -386,7 +420,8 @@ extension ChatViewController {
         self.conversation.providerID = selected.id
         self.conversation.selectedModel = selected.model
         if self.isPersisted { try AppDatabase.shared.save(self.conversation) }
-        self.refreshHeader()
+        if self.cachedMessages.isEmpty { self.renderSavedMessages() }
+        else { self.refreshHeader() }
       } catch { self.showError(error.localizedDescription) }
     }
     picker.configure = { [weak self] in self?.push(ProviderSettingsViewController()) }

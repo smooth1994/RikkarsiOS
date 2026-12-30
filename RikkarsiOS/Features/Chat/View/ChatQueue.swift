@@ -28,7 +28,7 @@ extension ChatViewController {
     pendingDocumentContext.removeAll()
     inputViewBox.text = ""
     inputPlaceholder.isHidden = false
-    UserDefaults.standard.removeObject(forKey: draftPreference)
+    composerPresenter.changed("")
     refreshAttachments()
     updateComposerTextHeight()
   }

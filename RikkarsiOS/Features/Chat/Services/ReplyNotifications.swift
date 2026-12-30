@@ -28,8 +28,8 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
       let window = UIApplication.shared.connectedScenes.compactMap({
         ($0 as? UIWindowScene)?.keyWindow
       }).first,
-      let nav = window.rootViewController as? MaterialNavigation,
-      let chat = nav.viewControllers.first as? ChatViewController
+      let nav = window.rootViewController as? WorkspaceController,
+      let chat = nav.chat
     else { return }
     if nav.presentedViewController == nil { chat.openThread(thread) }
   }

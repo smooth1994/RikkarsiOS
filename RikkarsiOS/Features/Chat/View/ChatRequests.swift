@@ -83,6 +83,7 @@ extension ChatViewController {
             }
             let message = MessageRecord(id: UUID().uuidString, conversationID: conversation.id, role: "user", content: storedContent, createdAt: Date().timeIntervalSince1970)
             try AppDatabase.shared.save(updatedConversation, appending: message, assistantID: assistant?.id)
+            composerPresenter.didPersist(threadID: updatedConversation.id)
             isPersisted = true
             if previewList != nil { togglePreview() }
             conversation = updatedConversation

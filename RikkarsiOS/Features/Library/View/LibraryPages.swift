@@ -53,8 +53,7 @@ final class FavoritesPage: MaterialPage {
                   "打开聊天",
                   { [weak self] in
                     guard
-                      let chat = self?.navigationController?.viewControllers.first
-                        as? ChatViewController
+                      let chat = self?.activeChat
                     else { return }
                     chat.openThread(thread, messageID: message.id)
                   }
@@ -323,7 +322,7 @@ final class StoragePage: MaterialPage {
       let text = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
       add(
         UI.tile("bubble.left", item.title, "\(messages.count) 条消息 · \(text)") { [weak self] in
-          (self?.navigationController?.viewControllers.first as? ChatViewController)?.openThread(
+          self?.activeChat?.openThread(
             item)
         })
     }
