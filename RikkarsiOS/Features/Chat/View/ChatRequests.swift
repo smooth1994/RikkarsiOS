@@ -334,15 +334,17 @@ extension ChatViewController {
         let text = payload?.text ?? message.content
         let images = payload?.imageJPEGBase64.compactMap { Data(base64Encoded: $0) } ?? []
         let options = ImageOptions.current(provider)
+        let model = provider.model
+        let recipe = StudioRecipe(source: .chat, provider: provider, options: options, references: images.count)
         let generated = try await ImageService.generate(prompt: text, provider: provider, options: options,
                                                         references: images, requestID: imageRequestID)
         try Task.checkCancellation()
         let previews = try await Self.imagePreviews(generated)
-        let files = try await StudioStore.shared.add(generated, prompt: text, model: provider.model).files
+        let files = try await StudioStore.shared.add(generated, prompt: text, model: model, recipe: recipe).files
         try Task.checkCancellation()
         let reply = StoredChatPayload(format: "rikkars-chat-v1", text: "已生成 \(previews.count) 张图片", imageJPEGBase64: previews, studioFiles: files)
         let stored = String(decoding: try JSONEncoder().encode(reply), as: UTF8.self)
-        try saveReply(ChatCompletionResult(model: provider.model, text: stored, toolCalls: []))
+        try saveReply(ChatCompletionResult(model: model, text: stored, toolCalls: []))
     }
 
     @concurrent private static func imagePreviews(_ images: [Data]) async throws -> [String] {

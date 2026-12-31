@@ -16,6 +16,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        StudioBackup.discardInterruptedTransfers()
         UNUserNotificationCenter.current().delegate = self
         IQKeyboardManager.shared.isEnabled = true
         IQKeyboardManager.shared.keyboardDistance = 12

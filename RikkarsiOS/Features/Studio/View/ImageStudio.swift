@@ -11,6 +11,8 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   var initialModel: ProviderRecord?
   var showAlbum = false
   private var provider: ProviderRecord?
+  // A recipe is temporary until the user saves settings, switches a model or leaves the page.
+  private var recipeOptions: ImageOptions?
   private var library: StudioLibrary?
   private var references: [Data] = []
   private var recent = Set<String>()
@@ -31,7 +33,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   private let tabs = UI.stack(axis: .horizontal, spacing: 4)
   private let ratios = UI.stack(axis: .horizontal, spacing: 6)
   private let referenceBar = UI.stack(axis: .horizontal)
-  private lazy var search = UI.search("搜索提示词或模型", target: self, action: #selector(searchChanged))
+  private lazy var search = UI.search("搜索提示词、模型或服务", target: self, action: #selector(searchChanged))
   private lazy var modelButton = UI.pill("选择图像模型", symbol: "cube", selected: true) { [weak self] in
     self?.pickModel()
   }
@@ -74,10 +76,12 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     gallery.onOpen = { [weak self] item in self?.actions(item) }
     gallery.onChange = { [weak self] change, files in self?.change(change, files: files) }
     gallery.onShare = { [weak self] urls in self?.share(urls) }
+    gallery.onBackup = { [weak self] names in self?.push(StudioBackupPage(selection: names)) }
     gallery.onGroup = { [weak self] in self?.toggleGrouping() }
     gallery.isHidden = true
     progress.isHidden = true
     scroll.addSubview(results)
+    scroll.accessibilityIdentifier = "studio.inspiration"
     scroll.keyboardDismissMode = .interactive
     scroll.alwaysBounceVertical = true
     scroll.showsVerticalScrollIndicator = false
@@ -110,7 +114,10 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
         self.pickModel()
         return
       }
-      self.presentImageOptions(provider) { [weak self] in self?.parametersChanged() }
+      self.presentImageOptions(provider, draft: self.recipeOptions) { [weak self] draft in
+        self?.recipeOptions = draft
+        self?.parametersChanged()
+      }
     }
     let add = UI.button("plus", "添加参考图", id: "studio.add", side: 40) { [weak self] in
       self?.pickReference()
@@ -149,6 +156,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
       latest.model = chosen.model
       provider = latest
     } else {
+      recipeOptions = nil
       provider = StudioModels.selected
     }
     reload()
@@ -194,10 +202,21 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   }
 
   private func refreshRatios() {
-    ratioScroll.isHidden = studioSection != .creation || provider == nil || provider?.imageAPI == .chat
+    ratioScroll.isHidden = studioSection != .creation || provider == nil
+      || (provider?.imageAPI == .chat && recipeOptions == nil)
     ratios.arrangedSubviews.forEach { $0.removeFromSuperview() }
     guard let provider else { return }
-    let options = ImageOptions.current(provider)
+    let options = recipeOptions ?? ImageOptions.current(provider)
+    if recipeOptions != nil {
+      let reset = UI.pill("已复用 · \(options.count) 张", symbol: "xmark.circle", selected: true) { [weak self] in
+        self?.recipeOptions = nil
+        self?.parametersChanged()
+      }
+      reset.accessibilityIdentifier = "studio.recipe"
+      reset.accessibilityHint = "恢复此模型平时使用的生成设置"
+      ratios.addArrangedSubview(reset)
+    }
+    guard provider.imageAPI != .chat else { return }
     for ratio in ImageOptions.ratios(provider) {
       let selected = options.customSize.isEmpty && ratio == options.ratio
       let icon =
@@ -207,7 +226,8 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
         var value = options
         value.customSize = ""
         value.ratio = ratio
-        value.save(for: provider)
+        if self?.recipeOptions != nil { self?.recipeOptions = value }
+        else { value.save(for: provider) }
         self?.parametersChanged()
       }
       button.accessibilityIdentifier = "studio.ratio." + ratio
@@ -218,7 +238,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     if !options.customSize.isEmpty {
       ratios.insertArrangedSubview(UI.badge(options.customSize, color: Ink.primary), at: 0)
     }
-    if options.count > 1 {
+    if options.count > 1 && recipeOptions == nil {
       ratios.insertArrangedSubview(UI.badge("\(options.count) 张", color: Ink.primary), at: 0)
     }
   }
@@ -296,6 +316,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
           ImageOptions.carrySelection(from: provider, to: chosen)
           StudioModels.select(chosen)
           ChatPreferences.rememberModel(chosen)
+          self?.recipeOptions = nil
           self?.provider = chosen
           self?.issue = nil
           self?.parametersChanged()
@@ -428,6 +449,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     page.current = provider
     page.onSelect = { [weak self] value in
       self?.issue = nil
+      self?.recipeOptions = nil
       self?.provider = value
       self?.parametersChanged()
     }
@@ -443,6 +465,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
           grouped ? "网格显示" : "分组显示",
           { [weak self] in self?.toggleGrouping() }
         ),
+        ("创作备份", { [weak self] in self?.push(StudioBackupPage()) }),
         ("回收站", { [weak self] in self?.show(.trash) }),
       ])
   }
@@ -522,61 +545,53 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   }
   private func actions(_ item: StudioEntry) {
     guard let file = library?.url(item) else { return }
-    var choices: [(String, () -> Void)] = [
-      ("查看原图", { [weak self] in self?.push(StudioPreview(file: file)) }),
-      ("分享", { [weak self] in self?.share([file]) }),
-    ]
-    if !item.deleted {
-      choices.append(
-        (
-          "添加到对话",
-          { [weak self] in
-            guard let self, let chat = self.activeChat,
-              let image = UIImage(contentsOfFile: file.path)
-            else { return }
-            guard !chat.busy, self.job == nil else {
-              self.notice("请等当前任务结束")
-              return
-            }
-            self.appWorkspace?.showChat()
-            chat.addImage(image)
-          }
-        ))
-      choices.append(
-        (
-          item.favorite ? "取消收藏" : "收藏",
-          { [weak self] in
-            self?.change(.favorite(!item.favorite), files: [item.filename])
-          }
-        ))
-      choices.append(
-        (
-          "用作参考图",
-          { [weak self] in
-            self?.addReference(from: file)
-          }
-        ))
-      if !item.prompt.isEmpty {
-        choices.append(
-          (
-            "使用提示词",
-            { [weak self] in
-              self?.input.text = item.prompt
-              self?.requestID = UUID().uuidString
-              self?.show(.creation)
-            }
-          ))
+    let page = StudioDetailPage(item, file: file)
+    page.hasDraft = !input.text.isEmpty || !references.isEmpty
+    page.onReference = { [weak self, weak page] in
+      guard let self, let page else { return }
+      let limit = self.provider?.maxReferences ?? 4
+      guard self.references.count + self.loadingPhotos < limit else {
+        page.notice(limit == 0 ? "此模型不支持参考图" : "最多添加 \(limit) 张参考图")
+        return
       }
+      self.navigationController?.popViewController(animated: true)
+      self.addReference(from: file)
     }
-    choices.append(
-      (
-        item.deleted ? "恢复" : "移至回收站",
-        { [weak self] in
-          self?.change(item.deleted ? .restore : .trash, files: [item.filename])
-        }
-      ))
-    choose(item.model.isEmpty ? "图片" : item.model, options: choices, message: item.prompt)
+    page.onChat = { [weak self, weak page] in
+      guard let self, let chat = self.activeChat else { return }
+      guard !chat.busy, self.job == nil else { page?.notice("请等当前任务结束"); return }
+      guard let image = UIImage(contentsOfFile: file.path) else { page?.notice("无法读取原图"); return }
+      self.appWorkspace?.showChat()
+      chat.addImage(image)
+    }
+    page.onPrompt = { [weak self, weak page] in
+      guard let self else { return }
+      guard self.job == nil else { page?.notice("请等当前任务结束"); return }
+      self.input.text = item.prompt
+      self.requestID = UUID().uuidString
+      self.show(.creation)
+      self.navigationController?.popViewController(animated: true)
+    }
+    page.onReuse = { [weak self, weak page] provider, options in
+      guard let self else { return }
+      guard self.job == nil, self.loadingPhotos == 0 else { page?.notice("请等当前任务结束"); return }
+      self.references = []
+      self.input.text = item.prompt
+      self.issue = nil
+      self.provider = provider
+      self.recipeOptions = options
+      self.requestID = UUID().uuidString
+      self.ratioScroll.setContentOffset(.zero, animated: false)
+      self.show(.creation)
+      self.navigationController?.popViewController(animated: true)
+    }
+    page.onChange = { [weak self] change in
+      self?.navigationController?.popViewController(animated: true)
+      self?.change(change, files: [item.filename])
+    }
+    push(page)
   }
+
   private func submit() {
     if let job {
       job.cancel()
@@ -595,7 +610,8 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     latest.model = chosen.model
     let text = input.text.trimmingCharacters(in: .whitespacesAndNewlines)
     let attachments = references
-    let options = ImageOptions.current(latest)
+    let options = recipeOptions ?? ImageOptions.current(latest)
+    let recipe = StudioRecipe(source: .studio, provider: latest, options: options, references: attachments.count)
     let id = requestID
     view.endEditing(true)
     started = Date()
@@ -612,7 +628,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
           prompt: text, provider: latest, options: options,
           references: attachments, requestID: id)
         try Task.checkCancellation()
-        let saved = try await StudioStore.shared.add(images, prompt: text, model: chosen.model)
+        let saved = try await StudioStore.shared.add(images, prompt: text, model: chosen.model, recipe: recipe)
         library = saved.library
         recent.formUnion(saved.files)
         requestID = UUID().uuidString

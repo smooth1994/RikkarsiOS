@@ -720,6 +720,78 @@ extension RikkarsiOSUITests {
         return app
     }
 
+    @MainActor func testArtworkRecipeReturnsToDraft() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--image-model"]
+        app.launch()
+        app.buttons["chat.drawer"].tap()
+        app.buttons["drawer.studio"].tap()
+        app.scrollViews["studio.inspiration"].buttons["studio.featured"].tap()
+        let prompt = app.textViews["studio.prompt"]
+        let original = prompt.value as? String
+        XCTAssertFalse(original?.isEmpty ?? true)
+        app.buttons["studio.ratio.9:16"].tap()
+        app.buttons["studio.send"].tap()
+        let works = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'studio.result.'"))
+        XCTAssertTrue(works.firstMatch.waitForExistence(timeout: 8))
+        app.buttons["studio.ratio.1:1"].tap()
+        works.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["artwork.pixels"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["artwork.pixels"].label.contains("×"))
+        XCTAssertEqual(app.staticTexts["artwork.prompt"].label, original)
+        let favorite = app.buttons["artwork.favorite"]
+        favorite.tap()
+        XCTAssertEqual(favorite.label, "取消收藏")
+        capture(app, "V7 Artwork")
+        app.buttons["artwork.original"].tap()
+        XCTAssertTrue(app.navigationBars["查看原图"].waitForExistence(timeout: 4))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.swipeUp()
+        XCTAssertTrue(app.staticTexts["Grok 生图"].exists)
+        capture(app, "V7 Recipe")
+        app.buttons["artwork.reuse"].tap()
+        app.alerts.buttons["填入创作页"].tap()
+        XCTAssertTrue(app.buttons["studio.recipe"].waitForExistence(timeout: 4))
+        XCTAssertEqual(prompt.value as? String, original)
+        XCTAssertTrue(app.buttons["studio.ratio.9:16"].isSelected)
+        XCTAssertEqual(works.count, 1)
+        capture(app, "V7 Draft")
+        app.buttons["studio.settings"].tap()
+        XCTAssertTrue(app.staticTexts["本次生成设置"].waitForExistence(timeout: 4))
+        app.buttons["studio.settings.done"].tap()
+        XCTAssertTrue(app.buttons["studio.recipe"].waitForExistence(timeout: 4))
+        app.buttons["studio.recipe"].tap()
+        XCTAssertTrue(app.buttons["studio.ratio.1:1"].isSelected)
+    }
+
+    @MainActor func testStudioBackupAndLegacyArtwork() {
+        let app = openTestAlbum()
+        let work = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'studio.result.'")).firstMatch
+        work.tap()
+        XCTAssertTrue(app.buttons["artwork.usePrompt"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["artwork.reuse"].exists)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["创作菜单"].tap()
+        app.buttons["创作备份"].firstMatch.tap()
+        let count = app.staticTexts["backup.studio.count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.label.hasPrefix("4 张作品"))
+        XCTAssertTrue(app.buttons["backup.studio.import"].exists)
+        capture(app, "V7 Backup")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["studio.select"].tap()
+        XCTAssertFalse(app.buttons["studio.batch.backup"].isEnabled)
+        work.tap()
+        app.buttons["studio.batch.backup"].tap()
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.label.hasPrefix("1 张作品"))
+        XCTAssertFalse(app.buttons["backup.studio.import"].exists)
+        app.buttons["backup.studio.export"].tap()
+        XCTAssertTrue(app.alerts["备份 1 张作品？"].waitForExistence(timeout: 4))
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(app.buttons["backup.studio.export"].isEnabled)
+    }
+
     @MainActor func testStudioGroupedSearchAndBatchFavorites() {
         let app = openTestAlbum()
         let count = app.staticTexts["studio.count"]

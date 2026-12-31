@@ -121,6 +121,7 @@ final class StudioGallery: UIView, UICollectionViewDataSource {
   var onOpen: ((StudioEntry) -> Void)?
   var onChange: ((StudioLibrary.Change, Set<String>) -> Void)?
   var onShare: (([URL]) -> Void)?
+  var onBackup: ((Set<String>) -> Void)?
   var onGroup: (() -> Void)?
 
   private let root: URL
@@ -268,6 +269,9 @@ final class StudioGallery: UIView, UICollectionViewDataSource {
           let chosen = self.album.items.filter { selection.contains($0.filename) }
           self.onShare?(chosen.map { self.root.appendingPathComponent($0.filename) })
         }
+        action("备份", "archivebox", "backup") { [weak self] in
+          self?.onBackup?(selection)
+        }
         action(remove ? "取消收藏" : "收藏", remove ? "heart.slash" : "heart", "favorite") {
           [weak self] in self?.onChange?(.favorite(!remove), selection)
         }
@@ -307,7 +311,7 @@ final class StudioGallery: UIView, UICollectionViewDataSource {
     _ title: String, _ icon: String, _ id: String, destructive: Bool = false,
     perform: @escaping () -> Void
   ) {
-    let button = UI.pill(title, symbol: icon, selected: !destructive, action: perform)
+    let button = UI.pill(title, symbol: title == "取消收藏" ? nil : icon, selected: !destructive, action: perform)
     button.configuration?.contentInsets = .init(top: 10, leading: 4, bottom: 10, trailing: 4)
     if destructive { button.configuration?.baseForegroundColor = .systemRed }
     button.accessibilityIdentifier = "studio.batch." + id

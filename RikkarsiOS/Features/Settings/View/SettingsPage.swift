@@ -83,7 +83,7 @@ final class SettingsPage: MaterialPage {
     row("network", "MCP", "配置MCP服务器", "mcp") { $0.push(MCPServersViewController()) }
     group("数据设置")
     row("tag", "会话标签", "管理聊天列表中的标签", "tags") { $0.push(TagPage()) }
-    row("externaldrive", "数据备份", "备份和恢复应用数据", "backup") { $0.push(BackupPage()) }
+    row("externaldrive", "数据备份", "备份聊天、创作相册原图和生成参数", "backup") { $0.push(BackupPage()) }
     row("internaldrive", "存储管理", "会话、消息与本地附件", "storage") { $0.push(StoragePage()) }
     group("关于")
     row("info.circle", "关于", "版本信息与开源许可", "about") { $0.push(AboutPage()) }

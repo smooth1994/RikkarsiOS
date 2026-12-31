@@ -66,7 +66,12 @@ final class BackupPage: MaterialPage, UIDocumentPickerDelegate {
   override func viewDidLoad() {
     super.viewDidLoad()
     title = "数据备份"
-    section("导入与导出")
+    section("创作相册")
+    add(UI.row("photo.stack", "创作备份", detail: "导出原图和创作记录，或从 ZIP 恢复",
+               tint: .systemTeal, id: "backup.studio") { [weak self] in
+      self?.push(StudioBackupPage())
+    })
+    section("聊天与助手")
     add(
       UI.tile("square.and.arrow.up", "导出本地备份", "会话与内嵌附件、助手、提供商、技能、记忆与修订记录") { [weak self] in
         self?.confirm("导出明文备份？", detail: "备份包含聊天内容与个人记忆，请妥善保存。", button: "导出") { self?.export() }
@@ -87,7 +92,7 @@ final class BackupPage: MaterialPage, UIDocumentPickerDelegate {
       })
     add(
       UI.label(
-        "本地导出采用 iOS JSON 格式。回收站内的会话不参与导出，恢复备份时也不会覆盖它们。Android ZIP 需包含数据库才能迁移会话。Android 媒体和工具记录仅保留文字标记。API 密钥、自定义请求头和请求体、授权目录、MCP、独立生成图库、会话背景、头像与偏好设置不在迁移范围内。",
+        "本地导出采用 iOS JSON 格式。回收站内的会话不参与导出，恢复备份时也不会覆盖它们。Android ZIP 需包含数据库才能迁移会话。Android 媒体和工具记录仅保留文字标记。API 密钥、自定义请求头和请求体、授权目录、MCP、会话背景、头像与偏好设置不在聊天备份范围内。聊天中的生图结果只保留预览图，原图请使用上方的「创作备份」。",
         13,
         color: Ink.onSurfaceVariant, lines: 0))
   }

@@ -1550,3 +1550,136 @@ extension RikkarsiOSTests {
         XCTAssertTrue(first === second)
     }
 }
+
+extension RikkarsiOSTests {
+    @MainActor func testStudioRecipeOmitsSensitiveConfigurationAndReusesOneImage() throws {
+        let id = UUID().uuidString
+        let provider = ProviderRecord(id: id, name: "画室", baseURL: "https://example.invalid/v1?customer=private",
+                                      model: "grok-imagine-image", createdAt: 0)
+        let options = ImageOptions(ratio: "9:16", count: 3)
+        let recipe = StudioRecipe(source: .chat, provider: provider, options: options, references: 1)
+        let encoded = try JSONEncoder().encode(recipe)
+        let text = String(decoding: encoded, as: UTF8.self)
+        XCTAssertFalse(text.contains("example.invalid"))
+        XCTAssertFalse(text.contains("private"))
+        XCTAssertEqual(recipe.draft.count, 1)
+        XCTAssertEqual(recipe.draft.ratio, "9:16")
+        XCTAssertNil(recipe.resolve(model: provider.model, in: []))
+        XCTAssertEqual(recipe.resolve(model: provider.model, in: [provider])?.id, id)
+        XCTAssertNil(recipe.resolve(model: "unknown", in: [provider]))
+        provider.setImageRoute(.images)
+        defer { provider.setImageRoute(nil) }
+        XCTAssertNil(recipe.resolve(model: provider.model, in: [provider]))
+        XCTAssertEqual(ImageOptions.current(provider), ImageOptions())
+    }
+
+    func testInterruptedStudioTransferCleanupPreservesSavedCopy() throws {
+        let name = UUID().uuidString + ".zip"
+        let transfer = try StudioBackup.transferURL(name)
+        let saved = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer { try? FileManager.default.removeItem(at: saved) }
+        let data = Data("studio".utf8)
+        try data.write(to: transfer)
+        try FileManager.default.copyItem(at: transfer, to: saved)
+        StudioBackup.discardInterruptedTransfers()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: transfer.path))
+        XCTAssertEqual(try Data(contentsOf: saved), data)
+    }
+
+    @MainActor func testStudioArchiveRoundTripRetainsOriginalsSkipsTrashAndDoesNotOverwrite() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = StudioStore(root: root.appendingPathComponent("source"))
+        let target = StudioStore(root: root.appendingPathComponent("target"))
+        let png = try XCTUnwrap(UIImage(systemName: "moon.fill")?.pngData())
+        let p = ProviderRecord(id: "studio", name: "摄影", baseURL: "https://secret.invalid", model: "gpt-image-1", createdAt: 0)
+        let recipe = StudioRecipe(source: .studio, provider: p, options: ImageOptions(ratio: "3:2", count: 2), references: 0)
+        let files = try await source.add([png, png, png], prompt: "暮色", model: p.model, recipe: recipe).files
+        _ = try await source.apply(.favorite(true), to: [files[0]])
+        _ = try await source.apply(.trash, to: [files[2]])
+        let inventory = try await source.inventory()
+        XCTAssertEqual(inventory.bytes, Int64(png.count * 2))
+        XCTAssertEqual(inventory.trashCount, 1)
+        XCTAssertEqual(inventory.trashBytes, Int64(png.count))
+        let zip = root.appendingPathComponent("works.zip")
+        try await source.exportBackup(names: inventory.names, to: zip)
+        let review = try await target.reviewBackup(zip)
+        XCTAssertEqual(review.pending, Set(files.prefix(2)))
+        XCTAssertEqual(review.skipped, 0)
+        XCTAssertEqual(review.bytes, inventory.bytes)
+        let before = try await target.load()
+        XCTAssertTrue(before.entries.isEmpty)
+        let restored = try await target.restoreBackup(review)
+        XCTAssertEqual(restored, 2)
+        let originals = await target.originals(for: files)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(originals[files[0]])), png)
+        let loaded = try await target.load()
+        XCTAssertEqual(loaded.entries, inventory.items)
+        XCTAssertEqual(loaded.entries.first(where: { $0.favorite })?.recipe, recipe)
+        _ = try await target.apply(.trash, to: [files[0]])
+        _ = try await target.apply(.favorite(true), to: [files[1]])
+        let duplicate = try await target.reviewBackup(zip)
+        XCTAssertEqual(duplicate.skipped, 2)
+        let added = try await target.restoreBackup(review)
+        XCTAssertEqual(added, 0)
+        let final = try await target.load()
+        XCTAssertEqual(final.entries.filter(\.deleted).map(\.filename), [files[0]])
+        XCTAssertTrue(final.entries.allSatisfy(\.favorite))
+        XCTAssertNil(originals[files[2]])
+    }
+
+    @MainActor func testStudioArchiveRejectsChangedCorruptAndInvalidMembersWithoutPartialRestore() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = StudioStore(root: root.appendingPathComponent("source"))
+        let target = StudioStore(root: root.appendingPathComponent("target"))
+        let url = root.appendingPathComponent("works.zip")
+        let png = try XCTUnwrap(UIImage(systemName: "sun.max")?.pngData())
+        let ids = try await source.add([png, png], prompt: "日出", model: "gpt-image-1").files
+        try await source.exportBackup(names: Set(ids), to: url)
+        let review = try await target.reviewBackup(url)
+        var data = try Data(contentsOf: url)
+        let second = try XCTUnwrap(data.range(of: png, options: .backwards))
+        data[second.lowerBound + 8] ^= 1
+        try data.write(to: url)
+        do {
+            _ = try await target.restoreBackup(review)
+            XCTFail("A damaged original must abort the import")
+        } catch {}
+        let empty = try await target.load()
+        XCTAssertTrue(empty.entries.isEmpty)
+        do { _ = try await target.reviewBackup(url); XCTFail("Invalid checksum") } catch {}
+        try data.prefix(32).write(to: url)
+        do { _ = try await target.reviewBackup(url); XCTFail("Incomplete archive") } catch {}
+        XCTAssertThrowsError(try StudioBackup.checkPNG(Data([0,1,2])))
+        for name in ["../abc.png", "Favorites/../abc.png", "/abc.png", "abc\\foo.png", ".png", "a.jpg", "a\0.png"] {
+            XCTAssertFalse(StudioBackup.validName(name))
+        }
+    }
+
+    @MainActor func testLegacyAlbumSelectionAndOriginalLinksSurviveMigration() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = StudioStore(root: root.appendingPathComponent("v6"))
+        let target = StudioStore(root: root.appendingPathComponent("v7"))
+        let previous = try await source.load()
+        let name = "Favorites/原图.png"
+        try FileManager.default.createDirectory(at: previous.root.appendingPathComponent("Favorites"), withIntermediateDirectories: true)
+        let png = try XCTUnwrap(UIImage(systemName: "star")?.pngData())
+        try png.write(to: previous.root.appendingPathComponent(name))
+        try Data(#"[{"filename":"Favorites/原图.png","model":"old","prompt":"原图","date":1,"favorite":true,"deleted":false}]"#.utf8).write(to: previous.catalog)
+        _ = try await source.add([png], prompt: "skip", model: "new")
+        let chosen = try await source.inventory(selection: [name])
+        XCTAssertEqual(chosen.items.count, 1)
+        XCTAssertNil(chosen.items.first?.recipe)
+        let url = root.appendingPathComponent("legacy.zip")
+        try await source.exportBackup(names: chosen.names, to: url)
+        let review = try await target.reviewBackup(url)
+        let added = try await target.restoreBackup(review)
+        XCTAssertEqual(added, 1)
+        let album = try await target.load()
+        XCTAssertEqual(album.entries, chosen.items)
+        let original = await target.originals(for: [name])
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(original[name])), png)
+    }
+}

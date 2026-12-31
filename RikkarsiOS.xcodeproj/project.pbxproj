@@ -27,6 +27,7 @@
 		36AB0A5D4A071858473ABBEA /* WorkspaceRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E89AF1E6FB0162855B8596F /* WorkspaceRows.swift */; };
 		39B84A0744E60CF38C051CA7 /* DatabaseRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDD73750423635545AA37D26 /* DatabaseRecords.swift */; };
 		3E82B323122D310B60BF6BD0 /* StudioLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6261F0FBCAA225ADEE99299 /* StudioLibrary.swift */; };
+		A7B000000000000000000030 /* StudioBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B000000000000000000031 /* StudioBackup.swift */; };
 		A5B000000000000000000000 /* ImageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B000000000000000000001 /* ImageService.swift */; };
 		A6B000000000000000000000 /* ImageChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B000000000000000000001 /* ImageChannel.swift */; };
 		4035DBD83A027099BC68FB4F /* LibraryPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6221C16CBBC948082580672F /* LibraryPages.swift */; };
@@ -65,6 +66,8 @@
 		A5B000000000000000000010 /* ImageControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B000000000000000000011 /* ImageControls.swift */; };
 		A6B000000000000000000010 /* CreationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B000000000000000000011 /* CreationViews.swift */; };
 		A6B000000000000000000020 /* StudioGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B000000000000000000021 /* StudioGallery.swift */; };
+		A7B000000000000000000010 /* StudioDetailPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B000000000000000000011 /* StudioDetailPage.swift */; };
+		A7B000000000000000000020 /* StudioBackupPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B000000000000000000021 /* StudioBackupPage.swift */; };
 		B51C77C5CF0E4E1B7ED109AD /* ConversationIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4D938A92B228CF5EAB1D826 /* ConversationIndex.swift */; };
 		B66B9C019E6833665404B16E /* MarkdownMessageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6ABCC33B54809F8472ED2A4 /* MarkdownMessageRenderer.swift */; };
 		B8D272E9C055AE19D4F80B32 /* ChatPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9E6ECEFA1CD6308DB65D2CC /* ChatPreferences.swift */; };
@@ -161,6 +164,8 @@
 		A5B000000000000000000011 /* ImageControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageControls.swift; sourceTree = "<group>"; };
 		A6B000000000000000000011 /* CreationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreationViews.swift; sourceTree = "<group>"; };
 		A6B000000000000000000021 /* StudioGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioGallery.swift; sourceTree = "<group>"; };
+		A7B000000000000000000011 /* StudioDetailPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioDetailPage.swift; sourceTree = "<group>"; };
+		A7B000000000000000000021 /* StudioBackupPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioBackupPage.swift; sourceTree = "<group>"; };
 		96070150559183A0CD8D4353 /* ModelTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTasks.swift; sourceTree = "<group>"; };
 		992DE08629ADC2E35265A6E9 /* MessageSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageSearch.swift; sourceTree = "<group>"; };
 		99C49FBC00547F057475D5FA /* MaterialNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialNavigation.swift; sourceTree = "<group>"; };
@@ -181,6 +186,7 @@
 		B4D938A92B228CF5EAB1D826 /* ConversationIndex.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConversationIndex.swift; sourceTree = "<group>"; };
 		B526550329AE138993021A09 /* RikkarsiOSUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RikkarsiOSUITests.swift; sourceTree = "<group>"; };
 		B6261F0FBCAA225ADEE99299 /* StudioLibrary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StudioLibrary.swift; sourceTree = "<group>"; };
+		A7B000000000000000000031 /* StudioBackup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StudioBackup.swift; sourceTree = "<group>"; };
 		A5B000000000000000000001 /* ImageService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImageService.swift; sourceTree = "<group>"; };
 		A6B000000000000000000001 /* ImageChannel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImageChannel.swift; sourceTree = "<group>"; };
 		B9BE7F335AE45A1F0073D81A /* ChatRenderer */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ChatRenderer; sourceTree = "<group>"; };
@@ -365,6 +371,7 @@
 			isa = PBXGroup;
 			children = (
 				B6261F0FBCAA225ADEE99299 /* StudioLibrary.swift */,
+				A7B000000000000000000031 /* StudioBackup.swift */,
 				A5B000000000000000000001 /* ImageService.swift */,
 				A6B000000000000000000001 /* ImageChannel.swift */,
 			);
@@ -586,6 +593,8 @@
 				A5B000000000000000000011 /* ImageControls.swift */,
 				A6B000000000000000000011 /* CreationViews.swift */,
 				A6B000000000000000000021 /* StudioGallery.swift */,
+				A7B000000000000000000011 /* StudioDetailPage.swift */,
+				A7B000000000000000000021 /* StudioBackupPage.swift */,
 			);
 			name = View;
 			path = View;
@@ -931,6 +940,8 @@
 				A5B000000000000000000010 /* ImageControls.swift in Sources */,
 				A6B000000000000000000010 /* CreationViews.swift in Sources */,
 				A6B000000000000000000020 /* StudioGallery.swift in Sources */,
+				A7B000000000000000000010 /* StudioDetailPage.swift in Sources */,
+				A7B000000000000000000020 /* StudioBackupPage.swift in Sources */,
 				50332B4D66183CE9046F64B7 /* MessageSearch.swift in Sources */,
 				E396DC23C3479F1D2629888E /* RichReply.swift in Sources */,
 				15E507A0558F1EAB837A6408 /* ModelTasks.swift in Sources */,
@@ -967,6 +978,7 @@
 				724CA18A9C12817AF2B51115 /* FavoriteModelsViewController.swift in Sources */,
 				472A1A5553DB3E99DE2093E0 /* MessageQuery.swift in Sources */,
 				3E82B323122D310B60BF6BD0 /* StudioLibrary.swift in Sources */,
+				A7B000000000000000000030 /* StudioBackup.swift in Sources */,
 				A5B000000000000000000000 /* ImageService.swift in Sources */,
 				A6B000000000000000000000 /* ImageChannel.swift in Sources */,
 				4AA02E60F5214D2A0E18AD44 /* DraftStore.swift in Sources */,
@@ -1150,7 +1162,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = 4NX335G8BX;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = RikkarsiOS/Info.plist;
@@ -1165,7 +1177,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 6.0.0;
+				MARKETING_VERSION = 7.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lgh.RikkarsiOS.yol;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -1249,7 +1261,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = 4NX335G8BX;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = RikkarsiOS/Info.plist;
@@ -1264,7 +1276,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 6.0.0;
+				MARKETING_VERSION = 7.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lgh.RikkarsiOS.yol;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;

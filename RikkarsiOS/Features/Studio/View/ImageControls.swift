@@ -97,8 +97,8 @@ final class ImageModelPage: MaterialPage {
 }
 
 extension UIViewController {
-  func presentImageOptions(_ model: ProviderRecord, changed: @escaping () -> Void) {
-    let sheet = ImageSettingsSheet(model: model, changed: changed)
+  func presentImageOptions(_ model: ProviderRecord, draft: ImageOptions? = nil, changed: @escaping (ImageOptions?) -> Void) {
+    let sheet = ImageSettingsSheet(model: model, draft: draft, changed: changed)
     sheet.sheetPresentationController?.detents = [.medium(), .large()]
     sheet.sheetPresentationController?.prefersGrabberVisible = true
     sheet.sheetPresentationController?.preferredCornerRadius = 28
@@ -108,12 +108,14 @@ extension UIViewController {
 
 private final class ImageSettingsSheet: MaterialPage {
   private let model: ProviderRecord
-  private let changed: () -> Void
+  private let changed: (ImageOptions?) -> Void
+  private var editingDraft: Bool
   private var options: ImageOptions
-  init(model: ProviderRecord, changed: @escaping () -> Void) {
+  init(model: ProviderRecord, draft: ImageOptions?, changed: @escaping (ImageOptions?) -> Void) {
     self.model = model
     self.changed = changed
-    options = .current(model)
+    editingDraft = draft != nil
+    options = draft ?? .current(model)
     super.init(nibName: nil, bundle: nil)
   }
   required init?(coder: NSCoder) { fatalError() }
@@ -128,8 +130,8 @@ private final class ImageSettingsSheet: MaterialPage {
     clear()
     let done = UI.button("checkmark", "完成", id: "studio.settings.done") { [weak self] in
       guard let self else { return }
-      self.options.save(for: self.model)
-      self.changed()
+      if !self.editingDraft { self.options.save(for: self.model) }
+      self.changed(self.editingDraft ? self.options : nil)
       self.dismiss(animated: true)
     }
     done.backgroundColor = Ink.primary
@@ -139,7 +141,10 @@ private final class ImageSettingsSheet: MaterialPage {
       self?.options = ImageOptions()
       self?.reload()
     }
-    add(UI.stack([UI.label("生成设置", 21, .bold), UIView(), reset, done], axis: .horizontal))
+    add(UI.stack([UI.label(editingDraft ? "本次生成设置" : "生成设置", 21, .bold), UIView(), reset, done], axis: .horizontal))
+    if editingDraft {
+      add(UI.label("点完成仅更新当前草稿。切换接口会结束参数复用。", 13, color: Ink.onSurfaceVariant, lines: 0))
+    }
     let route = UI.row(
       "arrow.triangle.branch", "生图接口",
       detail: (model.routeOverride == nil ? "自动 · " : "") + model.imageAPI.title,
@@ -150,7 +155,8 @@ private final class ImageSettingsSheet: MaterialPage {
       guard let self else { return }
       self.model.setImageRoute(route)
       self.options = .current(self.model)
-      self.changed()
+      self.editingDraft = false
+      self.changed(nil)
       self.reload()
     }
     add(UI.group([route]))
@@ -177,11 +183,7 @@ private final class ImageSettingsSheet: MaterialPage {
         UI.row("aspectratio", "自定义尺寸", detail: options.size, tint: Ink.primary) { [weak self] in
           self?.ask("尺寸", value: self?.options.size ?? "", hint: "1024x1024") { value in
             let size = value.lowercased().replacingOccurrences(of: "×", with: "x")
-            guard
-              size == "auto"
-                || size.range(of: #"\A[1-9]\d{1,3}x[1-9]\d{1,3}\z"#, options: .regularExpression)
-                  != nil
-            else {
+            guard ImageOptions.isValidSize(size) else {
               self?.notice("请填写如 1024x1024 的尺寸")
               return
             }

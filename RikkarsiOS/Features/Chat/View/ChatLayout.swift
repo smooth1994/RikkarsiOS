@@ -140,7 +140,7 @@ extension ChatViewController {
     searchButton = UI.button("globe", "联网搜索", id: "chat.search", side: 40, size: 18) { [weak self] in
       guard let self else { return }
       if self.provider.isImageModel {
-        self.presentImageOptions(self.provider) { [weak self] in
+        self.presentImageOptions(self.provider) { [weak self] _ in
           self?.imageRequestID = UUID().uuidString
           self?.renderSavedMessages()
         }

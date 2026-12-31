@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import UIKit
 
-struct ImageOptions: Codable, Equatable {
+nonisolated struct ImageOptions: Codable, Equatable, Sendable {
   var ratio = "1:1"
   var count = 1
   var quality = ""
@@ -15,7 +15,11 @@ struct ImageOptions: Codable, Equatable {
       ?? "1024x1024"
   }
 
-  static func ratios(_ provider: ProviderRecord) -> [String] {
+  static func isValidSize(_ size: String) -> Bool {
+    size == "auto" || size.range(of: #"\A[1-9][0-9]{1,3}x[1-9][0-9]{1,3}\z"#, options: .regularExpression) != nil
+  }
+
+  @MainActor static func ratios(_ provider: ProviderRecord) -> [String] {
     if provider.imageAPI == .images && provider.isShenwen {
       return ["1:1", "9:16", "16:9", "3:2", "2:3"]
     }
@@ -29,7 +33,7 @@ struct ImageOptions: Codable, Equatable {
     return provider.imageAPI.ratios
   }
 
-  static func current(_ provider: ProviderRecord) -> Self {
+  @MainActor static func current(_ provider: ProviderRecord) -> Self {
     let key = "images.options." + provider.id + "." + provider.model
     if let data = UserDefaults.standard.data(forKey: key),
       let saved = try? JSONDecoder().decode(Self.self, from: data)
@@ -45,7 +49,7 @@ struct ImageOptions: Codable, Equatable {
 
   // A correction within the same service keeps the requested composition,
   // but never overwrites an existing preset or copies vendor-specific fields.
-  static func carrySelection(from original: ProviderRecord, to replacement: ProviderRecord) {
+  @MainActor static func carrySelection(from original: ProviderRecord, to replacement: ProviderRecord) {
     let key = "images.options." + replacement.id + "." + replacement.model
     guard original.id == replacement.id, original.isImageModel, replacement.isImageModel,
       UserDefaults.standard.data(forKey: key) == nil
@@ -57,7 +61,7 @@ struct ImageOptions: Codable, Equatable {
     next.save(for: replacement)
   }
 
-  func save(for provider: ProviderRecord) {
+  @MainActor func save(for provider: ProviderRecord) {
     UserDefaults.standard.set(
       try? JSONEncoder().encode(self),
       forKey: "images.options." + provider.id + "." + provider.model)

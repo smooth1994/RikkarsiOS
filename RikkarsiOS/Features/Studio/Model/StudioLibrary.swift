@@ -1,12 +1,55 @@
 import Foundation
 
-nonisolated struct StudioEntry: Codable, Sendable {
+/// Only the fields shown in the studio. Provider URLs, keys, custom bodies and input images
+/// never belong in an artwork's metadata.
+nonisolated struct StudioRecipe: Codable, Equatable, Sendable {
+  enum Source: String, Codable, Sendable { case chat, studio }
+  let source: Source
+  let serviceID: String
+  let serviceName: String
+  let route: String
+  let options: ImageOptions
+  let references: Int
+
+  @MainActor init(source: Source, provider: ProviderRecord, options: ImageOptions, references: Int) {
+    self.source = source
+    serviceID = provider.id
+    serviceName = provider.name
+    route = provider.imageAPI.rawValue
+    self.options = options
+    self.references = references
+  }
+
+  // Only reuse known local services and models. Never create a service or change its route.
+  @MainActor func resolve(model: String, in services: [ProviderRecord]) -> ProviderRecord? {
+    guard var service = services.first(where: { $0.id == serviceID }),
+      service.api != .claude, !model.isEmpty, ChatPreferences.models(service).contains(model)
+    else { return nil }
+    service.model = model
+    guard service.imageAPI.rawValue == route,
+      ImageOptions.ratios(service).contains(options.ratio),
+      (1...service.maxImages).contains(options.count), (0...service.maxReferences).contains(references),
+      options.customSize.isEmpty || (service.imageAPI == .images && ImageOptions.isValidSize(options.customSize)),
+      ![options.quality, options.style].contains(where: { $0.contains(where: \.isNewline) })
+    else { return nil }
+    return service
+  }
+
+  var draft: ImageOptions {
+    var value = options
+    value.count = 1
+    return value
+  }
+}
+
+nonisolated struct StudioEntry: Codable, Equatable, Sendable {
   let filename: String
   let prompt: String
   let model: String
   let date: Date
   var favorite: Bool
   var deleted: Bool
+  var recipe: StudioRecipe?
 }
 
 nonisolated struct StudioAlbum: Sendable {
@@ -38,6 +81,7 @@ nonisolated struct StudioAlbum: Sendable {
         guard !Task.isCancelled else { return false }
         return entry.model.localizedCaseInsensitiveContains($0)
           || entry.prompt.localizedCaseInsensitiveContains($0)
+          || entry.recipe?.serviceName.localizedCaseInsensitiveContains($0) == true
       }
     }
     guard grouped else {
@@ -122,7 +166,7 @@ nonisolated struct StudioLibrary: Sendable {
     try add([data], prompt: prompt, model: model)[0]
   }
 
-  mutating func add(_ images: [Data], prompt: String, model: String) throws -> [String] {
+  mutating func add(_ images: [Data], prompt: String, model: String, recipe: StudioRecipe? = nil) throws -> [String] {
     // The studio and chat can finish jobs while either screen is open.
     let latest = try StudioLibrary(root: root)
     var added = [StudioEntry]()
@@ -130,7 +174,7 @@ nonisolated struct StudioLibrary: Sendable {
       for data in images {
         let item = StudioEntry(
           filename: UUID().uuidString + ".png", prompt: prompt,
-          model: model, date: Date(), favorite: false, deleted: false)
+          model: model, date: Date(), favorite: false, deleted: false, recipe: recipe)
         try data.write(to: url(item), options: [.atomic, .completeFileProtection])
         added.append(item)
       }
@@ -165,6 +209,10 @@ nonisolated struct StudioLibrary: Sendable {
     let targets = entries.filter { $0.deleted && filenames.contains($0.filename) }
     for item in targets { try FileManager.default.removeItem(at: url(item)) }
     try save(entries.filter { !$0.deleted || !filenames.contains($0.filename) })
+  }
+
+  mutating func mergeRestored(_ items: [StudioEntry]) throws {
+    try save((entries + items).sorted { $0.date == $1.date ? $0.filename < $1.filename : $0.date > $1.date })
   }
 
   private mutating func save(_ values: [StudioEntry]) throws {
@@ -213,12 +261,12 @@ actor StudioStore {
     return results
   }
 
-  func add(_ images: [Data], prompt: String, model: String) throws -> (
+  func add(_ images: [Data], prompt: String, model: String, recipe: StudioRecipe? = nil) throws -> (
     library: StudioLibrary, files: [String]
   ) {
     try Task.checkCancellation()
     var library = StudioLibrary(destination: root)
-    let files = try library.add(images, prompt: prompt, model: model)
+    let files = try library.add(images, prompt: prompt, model: model, recipe: recipe)
     return (library, files)
   }
 
