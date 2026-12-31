@@ -33,6 +33,12 @@ final class LibraryHome: MaterialPage {
     ]))
     section("本机资料")
     add(UI.group([
+      UI.row("photo.stack", "创作相册", detail: "查看和整理生成的图片", tint: .systemTeal,
+             id: "library.album") { [weak self] in
+        let page = ImageGenerationViewController()
+        page.showAlbum = true
+        self?.push(page)
+      },
       UI.row("brain", "记忆", tint: .systemPurple) { [weak self] in self?.push(MemoryLibraryViewController()) },
       UI.row("folder", "工作区", tint: .systemBlue) { [weak self] in self?.push(WorkspaceLibraryViewController()) },
       UI.row("chart.bar", "使用统计", tint: .systemTeal) { [weak self] in self?.push(StatsPage()) },

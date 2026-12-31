@@ -706,3 +706,88 @@ extension RikkarsiOSUITests {
         XCTAssertEqual(message.frame.height, height, accuracy: 2)
     }
 }
+
+extension RikkarsiOSUITests {
+    @MainActor private func openTestAlbum() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-chat", "--album-samples"]
+        app.launch()
+        let library = app.buttons["tab.library"].firstMatch
+        XCTAssertTrue(library.waitForExistence(timeout: 8))
+        library.tap()
+        app.buttons["library.album"].tap()
+        XCTAssertTrue(app.buttons["studio.select"].waitForExistence(timeout: 6))
+        return app
+    }
+
+    @MainActor func testStudioGroupedSearchAndBatchFavorites() {
+        let app = openTestAlbum()
+        let count = app.staticTexts["studio.count"]
+        XCTAssertEqual(count.label, "4 张图片")
+        capture(app, "Studio album")
+        app.buttons["studio.group"].tap()
+        XCTAssertTrue(app.staticTexts["山湖与帆船"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "山湖与帆船").count, 1)
+        capture(app, "Studio grouped")
+        app.buttons["搜索图片"].tap()
+        let field = app.descendants(matching: .any)["studio.search"].firstMatch
+        field.tap()
+        field.typeText("grok 山湖")
+        XCTAssertEqual(count.label, "找到 2 张")
+        app.buttons["studio.select"].tap()
+        XCTAssertFalse(app.buttons["studio.batch.favorite"].isEnabled)
+        app.buttons["studio.selectAll"].tap()
+        XCTAssertEqual(count.label, "已选 2 / 2 张")
+        capture(app, "Studio selection")
+        app.buttons["studio.batch.favorite"].tap()
+        XCTAssertTrue(app.buttons["studio.select"].waitForExistence(timeout: 4))
+        app.buttons["studio.tab.2"].tap()
+        XCTAssertEqual(count.label, "2 张图片")
+        XCTAssertFalse(field.exists)
+        app.buttons["studio.select"].tap()
+        let image = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'studio.result.'")).firstMatch
+        image.tap()
+        XCTAssertEqual(count.label, "已选 1 / 2 张")
+        app.buttons["studio.batch.favorite"].tap()
+        XCTAssertTrue(app.buttons["studio.select"].waitForExistence(timeout: 4))
+        XCTAssertEqual(count.label, "1 张图片")
+    }
+
+    @MainActor func testStudioFilteredTrashOnlyAffectsConfirmedImages() {
+        let app = openTestAlbum()
+        let count = app.staticTexts["studio.count"]
+        app.buttons["studio.select"].tap()
+        app.buttons["studio.selectAll"].tap()
+        app.buttons["studio.batch.trash"].tap()
+        app.alerts.buttons["移至回收站"].tap()
+        XCTAssertTrue(app.staticTexts["暂无生成的图片"].waitForExistence(timeout: 4))
+        app.buttons["创作菜单"].tap()
+        app.buttons["回收站"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["studio.emptyTrash"].waitForExistence(timeout: 4))
+        app.buttons["搜索图片"].tap()
+        let search = app.descendants(matching: .any)["studio.search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["studio.emptyTrash"].exists)
+        search.tap()
+        search.typeText("grok")
+        XCTAssertEqual(count.label, "找到 2 张")
+        XCTAssertFalse(app.buttons["studio.emptyTrash"].exists)
+        app.buttons["studio.select"].tap()
+        app.buttons["studio.selectAll"].tap()
+        app.buttons["studio.batch.purge"].tap()
+        XCTAssertTrue(app.alerts["永久删除 2 张图片？"].waitForExistence(timeout: 3))
+        app.alerts.buttons["取消"].tap()
+        XCTAssertEqual(count.label, "已选 2 / 2 张")
+        app.buttons["studio.batch.purge"].tap()
+        app.alerts.buttons["永久删除"].tap()
+        XCTAssertTrue(app.staticTexts["没有匹配的图片"].waitForExistence(timeout: 4))
+        app.buttons["搜索图片"].tap()
+        XCTAssertEqual(count.label, "2 张图片")
+        app.buttons["studio.select"].tap()
+        app.buttons["studio.selectAll"].tap()
+        app.buttons["studio.batch.restore"].tap()
+        XCTAssertTrue(app.staticTexts["回收站为空"].waitForExistence(timeout: 4))
+        app.buttons["studio.tab.1"].tap()
+        XCTAssertEqual(count.label, "2 张图片")
+    }
+}

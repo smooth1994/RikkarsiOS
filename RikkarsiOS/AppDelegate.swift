@@ -28,10 +28,32 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-chat") {
             try? AppDatabase.shared.resetAndSeedForChatUITest()
+            if ProcessInfo.processInfo.arguments.contains("--album-samples") {
+                try? seedTestAlbum()
+            }
         }
 #endif
         return true
     }
+
+#if DEBUG
+    private func seedTestAlbum() throws {
+        let root = StudioLibrary.sampleRoot
+        try? FileManager.default.removeItem(at: root)
+        UserDefaults.standard.removeObject(forKey: "images.grouped")
+        var album = try StudioLibrary(root: root)
+        for (asset, prompt, model) in [
+            ("StudioIdea0", "山湖与帆船", "Grok Imagine"),
+            ("StudioIdea2", "星夜露营", "GPT Image"),
+            ("StudioIdea1", "海边列车", "GPT Image"),
+            ("StudioMoon", "山湖与帆船", "Grok Imagine")
+        ] {
+            if let data = UIImage(named: asset)?.preparingThumbnail(of: CGSize(width: 650, height: 650))?.pngData() {
+                _ = try album.add(data, prompt: prompt, model: model)
+            }
+        }
+    }
+#endif
 
     // MARK: UISceneSession Lifecycle
 

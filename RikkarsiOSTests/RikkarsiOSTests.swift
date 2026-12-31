@@ -1440,3 +1440,113 @@ extension RikkarsiOSTests {
         XCTAssertNoThrow(try ImageService.request(provider: other, prompt: "lake", options: .init(customSize: "3840x2160"), key: nil))
     }
 }
+
+extension RikkarsiOSTests {
+    @MainActor func testStudioAlbumGroupsMatchingPromptsAcrossSessionsAndFiltersByScope() {
+        func entry(_ name: String, _ prompt: String, model: String = "Grok", favorite: Bool = false,
+                   deleted: Bool = false) -> StudioEntry {
+            StudioEntry(filename: name, prompt: prompt, model: model, date: Date(),
+                        favorite: favorite, deleted: deleted)
+        }
+        let items = [
+            entry("a", "山湖 夕阳", favorite: true),
+            entry("b", "星空", model: "GPT Image"),
+            entry("c", "山湖 夕阳"),
+            entry("d", "山湖", favorite: true, deleted: true),
+            entry("e", "")
+        ]
+        let album = StudioAlbum(items, section: .album, grouped: true)
+        XCTAssertEqual(album.groups.map { $0.map(\.filename) }, [["a", "c"], ["b"], ["e"]])
+        let matches = StudioAlbum(items, section: .album, query: "  夕阳  groK\n")
+        XCTAssertEqual(matches.items.map(\.filename), ["a", "c"])
+        XCTAssertTrue(matches.filtered)
+        XCTAssertEqual(StudioAlbum(items, section: .favorites).items.map(\.filename), ["a"])
+        XCTAssertEqual(StudioAlbum(items, section: .creation, recent: ["c", "d"]).items.map(\.filename), ["c"])
+        XCTAssertEqual(StudioAlbum(items, section: .trash, query: "山湖").items.map(\.filename), ["d"])
+        XCTAssertFalse(StudioAlbum(items, section: .album, query: " \n ").filtered)
+        XCTAssertTrue(StudioAlbum(items, section: .album, query: "Grok 星空").groups.isEmpty)
+    }
+
+    func testCancelledGenerationKeepsExistingStudioImagesVisible() async {
+        let image = StudioEntry(filename: "a.png", prompt: "山湖", model: "Grok", date: Date(),
+                                favorite: false, deleted: false)
+        let reload = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return StudioAlbum([image], section: .creation, recent: ["a.png"])
+        }
+        let visible = await reload.value
+        XCTAssertEqual(visible.items.map(\.filename), ["a.png"])
+    }
+
+    func testConcurrentStudioWritesAndScopedTrashChanges() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = StudioStore(root: root)
+        let images = [Data([1]), Data([2])]
+        async let studio = store.add(images, prompt: "山湖", model: "A")
+        async let chat = store.add([Data([3])], prompt: "车站", model: "B")
+        let (first, second) = try await (studio, chat)
+        XCTAssertEqual(try first.files.map { try Data(contentsOf: root.appendingPathComponent($0)) }, images)
+        let batch = Set(first.files)
+        let saved = try await store.apply(.favorite(true), to: batch)
+        XCTAssertEqual(saved.entries.count, 3)
+        XCTAssertEqual(Set(saved.entries.filter(\.favorite).map(\.filename)), batch)
+        _ = try await store.apply(.trash, to: batch)
+        let restored = first.files[0]
+        _ = try await store.apply(.restore, to: [restored])
+        _ = try await store.apply(.trash, to: Set(second.files))
+        // Confirmation was based on the old selection. Preserve the restored item and newer trash.
+        _ = try await store.apply(.purge, to: batch)
+        let result = try StudioLibrary(root: root)
+        XCTAssertEqual(result.entries.filter(\.deleted).map(\.filename), second.files)
+        XCTAssertEqual(result.entries.filter(\.favorite).map(\.filename), [restored])
+        let originals = await store.originals(for: first.files + second.files)
+        XCTAssertEqual(Set(originals.keys), [restored])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(first.files[1]).path))
+    }
+
+    @MainActor func testLargeStudioAlbumReusesCellsAndDiscardsStaleSearches() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let gallery = StudioGallery(root: root)
+        gallery.frame = CGRect(x: 0, y: 0, width: 350, height: 590)
+        let items = (0..<2000).map { i in
+            StudioEntry(filename: "\(i).png", prompt: "山湖与帆船 \(i)", model: "Grok",
+                        date: Date(), favorite: i == 1, deleted: false)
+        }
+        gallery.show(items, section: .album, query: nil, grouped: false)
+        gallery.layoutIfNeeded()
+        let grid = try XCTUnwrap(gallery.subviews.first?.subviews.compactMap { $0 as? UICollectionView }.first)
+        grid.layoutIfNeeded()
+        XCTAssertEqual(grid.numberOfItems(inSection: 0), 2000)
+        XCTAssertTrue((1...16).contains(grid.visibleCells.count))
+        gallery.show(items, section: .album, query: "山湖", grouped: false)
+        gallery.show(items, section: .album, query: "Grok 1999", grouped: false)
+        for _ in 0..<100 where grid.numberOfItems(inSection: 0) != 1 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        grid.layoutIfNeeded()
+        XCTAssertEqual(grid.numberOfItems(inSection: 0), 1)
+        let button = grid.visibleCells.first?.contentView.subviews.first as? UIButton
+        XCTAssertEqual(button?.accessibilityIdentifier, "studio.result.1999.png")
+        gallery.show(items, section: .album, query: "山湖", grouped: true)
+        gallery.show(items, section: .favorites, query: nil, grouped: false)
+        await Task.yield()
+        XCTAssertEqual(grid.numberOfItems(inSection: 0), 1)
+    }
+
+    func testStudioThumbnailIsDownsampledAndReusable() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 1440, height: 720)
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        try renderer.pngData { $0.fill(CGRect(origin: .zero, size: size)) }.write(to: file)
+        let thumbnails = StudioThumbnails()
+        let first = await thumbnails.image(at: file)
+        XCTAssertEqual(first?.cgImage?.width, 540)
+        XCTAssertEqual(first?.cgImage?.height, 270)
+        let second = await thumbnails.image(at: file)
+        XCTAssertTrue(first === second)
+    }
+}

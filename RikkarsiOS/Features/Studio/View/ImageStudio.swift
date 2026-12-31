@@ -1,4 +1,3 @@
-import ImageIO
 import PhotosUI
 import SnapKit
 import UIKit
@@ -14,12 +13,15 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   private var provider: ProviderRecord?
   private var library: StudioLibrary?
   private var references: [Data] = []
-  private var recent: [String] = []
+  private var recent = Set<String>()
+  private var loading: Task<Void, Never>?
+  private let gallery = StudioGallery()
+  private let progress = UI.stack()
   private var issue: ImageChannelIssue?
   private var started = Date()
   private var job: Task<Void, Never>?
   private var requestID = UUID().uuidString
-  private var studioSection = 0
+  private var studioSection: StudioAlbum.Section = .creation
   private var grouped = ChatPreferences.flag("images.grouped")
   private let scroll = UIScrollView()
   private let results = UI.stack(spacing: 12)
@@ -29,7 +31,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   private let tabs = UI.stack(axis: .horizontal, spacing: 4)
   private let ratios = UI.stack(axis: .horizontal, spacing: 6)
   private let referenceBar = UI.stack(axis: .horizontal)
-  private lazy var search = UI.search("搜索图片或模型", target: self, action: #selector(reload))
+  private lazy var search = UI.search("搜索提示词或模型", target: self, action: #selector(searchChanged))
   private lazy var modelButton = UI.pill("选择图像模型", symbol: "cube", selected: true) { [weak self] in
     self?.pickModel()
   }
@@ -43,7 +45,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    studioSection = showAlbum ? 1 : 0
+    studioSection = showAlbum ? .album : .creation
     input.text = initialPrompt
     references = initialImages
     provider = initialModel ?? StudioModels.selected
@@ -54,10 +56,10 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
         image: UI.icon("magnifyingglass"),
         primaryAction: UIAction { [weak self] _ in
           guard let self else { return }
-          if self.studioSection == 0 { self.studioSection = 1 }
+          if self.studioSection == .creation { self.show(.album) }
           self.search.isHidden.toggle()
           self.search.text = ""
-          self.reload()
+          self.searchChanged()
           if !self.search.isHidden {
             self.search.becomeFirstResponder()
           } else {
@@ -68,6 +70,13 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     navigationItem.rightBarButtonItems?.first?.accessibilityLabel = "创作菜单"
     navigationItem.rightBarButtonItems?.last?.accessibilityLabel = "搜索图片"
     search.isHidden = true
+    search.accessibilityIdentifier = "studio.search"
+    gallery.onOpen = { [weak self] item in self?.actions(item) }
+    gallery.onChange = { [weak self] change, files in self?.change(change, files: files) }
+    gallery.onShare = { [weak self] urls in self?.share(urls) }
+    gallery.onGroup = { [weak self] in self?.toggleGrouping() }
+    gallery.isHidden = true
+    progress.isHidden = true
     scroll.addSubview(results)
     scroll.keyboardDismissMode = .interactive
     scroll.alwaysBounceVertical = true
@@ -119,7 +128,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     tabs.layer.cornerRadius = 20
     tabs.isLayoutMarginsRelativeArrangement = true
     tabs.layoutMargins = .init(top: 4, left: 4, bottom: 4, right: 4)
-    let layout = UI.stack([tabs, search, scroll, ratioScroll, composer], spacing: 10)
+    let layout = UI.stack([tabs, search, progress, scroll, gallery, ratioScroll, composer], spacing: 10)
     view.addSubview(layout)
     layout.snp.makeConstraints {
       $0.centerX.equalTo(view.safeAreaLayoutGuide)
@@ -133,10 +142,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
-    do { library = try StudioLibrary() } catch {
-      library = nil
-      notice("无法读取相册", error.localizedDescription)
-    }
+    loadLibrary()
     if let chosen = provider,
       var latest = StudioModels.available.first(where: { $0.id == chosen.id })
     {
@@ -146,6 +152,23 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
       provider = StudioModels.selected
     }
     reload()
+  }
+
+  private func loadLibrary() {
+    loading?.cancel()
+    loading = Task { [weak self] in
+      do {
+        let library = try await StudioStore.shared.load()
+        guard !Task.isCancelled, let self else { return }
+        self.library = library
+        self.reload()
+      } catch {
+        guard !Task.isCancelled else { return }
+        self?.library = nil
+        self?.reload()
+        self?.notice("无法读取相册", error.localizedDescription)
+      }
+    }
   }
 
   override func viewDidLayoutSubviews() {
@@ -159,7 +182,10 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
-    if isMovingFromParent { job?.cancel() }
+    if isMovingFromParent {
+      loading?.cancel()
+      job?.cancel()
+    }
   }
 
   private func parametersChanged() {
@@ -168,7 +194,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
   }
 
   private func refreshRatios() {
-    ratioScroll.isHidden = studioSection != 0 || provider == nil || provider?.imageAPI == .chat
+    ratioScroll.isHidden = studioSection != .creation || provider == nil || provider?.imageAPI == .chat
     ratios.arrangedSubviews.forEach { $0.removeFromSuperview() }
     guard let provider else { return }
     let options = ImageOptions.current(provider)
@@ -197,22 +223,32 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     }
   }
 
-  @objc private func reload() {
-    title = ["图像创作", "相册", "收藏", "回收站"][studioSection]
+  private func reload() {
+    title = ["图像创作", "相册", "收藏", "回收站"][studioSection.rawValue]
     tabs.arrangedSubviews.forEach { $0.removeFromSuperview() }
     for (i, name) in ["创作", "相册", "收藏"].enumerated() {
-      let button = UI.pill(name) { [weak self] in self?.show(i) }
+      let button = UI.pill(name) { [weak self] in self?.show(StudioAlbum.Section(rawValue: i) ?? .creation) }
       button.configuration?.background.strokeWidth = 0
       button.configuration?.background.cornerRadius = 16
       button.configuration?.background.backgroundColor =
-        studioSection == i ? Ink.surfaceBright : .clear
+        studioSection.rawValue == i ? Ink.surfaceBright : .clear
       button.configuration?.baseForegroundColor =
-        studioSection == i ? Ink.primary : Ink.onSurfaceVariant
+        studioSection.rawValue == i ? Ink.primary : Ink.onSurfaceVariant
       button.accessibilityIdentifier = "studio.tab.\(i)"
-      if studioSection == i { button.accessibilityTraits.insert(.selected) }
+      if studioSection.rawValue == i { button.accessibilityTraits.insert(.selected) }
       tabs.addArrangedSubview(button)
     }
-    composer.isHidden = studioSection != 0
+    composer.isHidden = studioSection != .creation
+    results.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    progress.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    progress.isHidden = true
+    if studioSection != .creation {
+      ratioScroll.isHidden = true
+      scroll.isHidden = true
+      gallery.isHidden = false
+      refreshAlbum()
+      return
+    }
     modelButton.configuration?.title = provider?.model ?? "选择模型"
     modelButton.configuration?.image =
       provider.map { UI.logo($0.model, size: 16) } ?? UI.icon("cube", 15)
@@ -243,19 +279,16 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
       referenceBar.addArrangedSubview(button)
     }
     updateComposer()
-    results.arrangedSubviews.forEach { $0.removeFromSuperview() }
-    var items = (library?.entries ?? []).filter { item in
-      if studioSection == 3 { return item.deleted }
-      return !item.deleted
-        && (studioSection == 0
-          ? recent.contains(item.filename) : studioSection == 1 || item.favorite)
-    }
-    if let text = search.text, !text.isEmpty {
-      items = items.filter { ($0.model + $0.prompt).localizedCaseInsensitiveContains(text) }
-    }
-    if studioSection == 0, let provider {
+    let album = StudioAlbum(library?.entries ?? [], section: .creation, recent: recent, grouped: grouped)
+    let showIdeas = album.items.isEmpty && job == nil && issue == nil
+    scroll.isHidden = !showIdeas && issue == nil
+    gallery.isHidden = !scroll.isHidden
+    if showIdeas {
+      inspiration()
+    } else if let provider {
       if job != nil {
-        results.addArrangedSubview(ImageProgressView(provider: provider, start: started))
+        progress.addArrangedSubview(ImageProgressView(provider: provider, start: started))
+        progress.isHidden = false
       } else if let issue {
         results.addArrangedSubview(UI.imageRecovery(issue, provider: provider) { [weak self] id in
           var chosen = provider
@@ -269,81 +302,65 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
         } configure: { [weak self] in self?.push(ProviderSettingsViewController()) })
       }
     }
-    if studioSection == 3 && !items.isEmpty {
-      results.addArrangedSubview(
-        UI.pill("清空回收站", symbol: "trash") { [weak self] in
-          self?.confirm("清空回收站？", detail: "将彻底删除回收站内的所有图片和记录，无法恢复。", button: "清空") {
-            do {
-              try self?.library?.clearTrash()
-              self?.reload()
-            } catch { self?.notice("清空失败", error.localizedDescription) }
-          }
-        })
-    }
-    scroll.viewWithTag(8103)?.removeFromSuperview()
-    if items.isEmpty && results.arrangedSubviews.isEmpty {
-      if studioSection == 0 {
-        inspiration()
-        return
-      }
-      let icon = UIImageView(image: UI.icon(studioSection == 2 ? "heart" : "photo", 50))
-      icon.tintColor = Ink.onSurfaceVariant
-      icon.contentMode = .center
-      let text = search.isHidden ? ["暂无生成的图片", "暂无生成的图片", "暂无收藏", "回收站为空"][studioSection] : "无结果"
-      let label = UI.label(text, 16, color: Ink.onSurfaceVariant)
-      label.textAlignment = .center
-      let empty = UI.stack([icon, label], spacing: 16)
-      empty.tag = 8103
-      scroll.addSubview(empty)
-      empty.snp.makeConstraints { $0.center.equalTo(scroll.frameLayoutGuide) }
-    }
-    var group: String?
-    var available: [UIView] = []
-    for item in items {
-      if grouped && group != item.prompt {
-        group = item.prompt
-        results.addArrangedSubview(
-          UI.label(item.prompt.isEmpty ? "无提示词" : item.prompt, 14, .medium, lines: 3))
-        available.removeAll()
-      }
-      if available.isEmpty {
-        available = [UIView(), UIView()]
-        let line = UI.stack(available, axis: .horizontal, spacing: 10)
-        line.distribution = .fillEqually
-        for slot in available { slot.snp.makeConstraints { $0.height.equalTo(slot.snp.width) } }
-        results.addArrangedSubview(line)
-      }
-      let slot = available.removeFirst()
-      let photo = UIButton(type: .custom)
-      photo.backgroundColor = Ink.surfaceContainerHigh
-      photo.imageView?.contentMode = .scaleAspectFill
-      photo.clipsToBounds = true
-      photo.layer.cornerRadius = 14
-      photo.accessibilityIdentifier = "studio.result." + item.filename
-      photo.accessibilityLabel = item.prompt.isEmpty ? "生成图片" : item.prompt
-      if let file = library?.url(item), let src = CGImageSourceCreateWithURL(file as CFURL, nil),
-        let thumb = CGImageSourceCreateThumbnailAtIndex(
-          src, 0,
-          [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 460,
-          ] as CFDictionary)
-      {
-        photo.setImage(UIImage(cgImage: thumb), for: .normal)
-      }
-      photo.addAction(UIAction { [weak self] _ in self?.actions(item) }, for: .touchUpInside)
-      slot.addSubview(photo)
-      photo.snp.makeConstraints { $0.edges.equalToSuperview() }
+    if !gallery.isHidden {
+      gallery.display(album)
     }
   }
 
-  private func show(_ section: Int) {
+  @objc private func searchChanged() {
+    gallery.reset()
+    refreshAlbum()
+  }
+
+  private func refreshAlbum() {
+    gallery.show(library?.entries ?? [], section: studioSection,
+                 query: search.isHidden ? nil : (search.text ?? ""), grouped: grouped)
+  }
+
+  private func toggleGrouping() {
+    grouped.toggle()
+    UserDefaults.standard.set(grouped, forKey: "images.grouped")
+    gallery.reset()
+    reload()
+  }
+
+  private func show(_ section: StudioAlbum.Section) {
     view.endEditing(true)
     studioSection = section
     search.isHidden = true
     search.text = ""
+    gallery.reset()
     scroll.setContentOffset(.zero, animated: false)
     reload()
+  }
+
+  private func change(_ change: StudioLibrary.Change, files: Set<String>) {
+    guard !files.isEmpty else { return }
+    let apply = { [weak self] in
+      guard let self else { return }
+      self.gallery.isUserInteractionEnabled = false
+      Task {
+        defer { self.gallery.isUserInteractionEnabled = true }
+        do {
+          let updated = try await StudioStore.shared.apply(change, to: files)
+          self.library = updated
+          self.gallery.finishSelection()
+          self.reload()
+        } catch {
+          self.loadLibrary()
+          self.notice("更新相册失败", error.localizedDescription)
+        }
+      }
+    }
+    switch change {
+    case .purge:
+      confirm("永久删除 \(files.count) 张图片？", detail: "原图和创作记录将从本机移除，无法恢复。",
+              button: "永久删除", action: apply)
+    case .trash where files.count > 1:
+      confirm("将 \(files.count) 张图片移至回收站？", detail: "可在创作菜单的回收站中恢复。",
+              button: "移至回收站", action: apply)
+    default: apply()
+    }
   }
 
   private func inspiration() {
@@ -375,7 +392,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
     if !saved.isEmpty {
       results.addArrangedSubview(
         UI.row("photo.stack", "最近作品", detail: saved.first?.prompt, tint: Ink.primary) {
-          [weak self] in self?.show(1)
+          [weak self] in self?.show(.album)
         })
     } else if let provider {
       let hint = UI.label(provider.name + " · 生成可能按张计费", 13, color: Ink.onSurfaceVariant, lines: 2)
@@ -398,9 +415,8 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
       inputHeight?.update(offset: min(128, max(64, height)))
       input.isScrollEnabled = height > 128
     }
-    send.isEnabled =
-      job != nil
-      || (loadingPhotos == 0 && !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    send.isEnabled = job != nil || (library != nil && loadingPhotos == 0
+      && !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     send.setImage(UI.icon(job == nil ? "sparkles" : "stop.fill"), for: .normal)
     send.backgroundColor = send.isEnabled ? Ink.primary : Ink.surfaceContainerHigh
     send.tintColor = send.isEnabled ? Ink.onPrimary : Ink.onSurfaceVariant
@@ -425,21 +441,9 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
         ("管理图像快捷消息", { [weak self] in self?.push(TextLibrary(key: "image", title: "图像快捷消息")) }),
         (
           grouped ? "网格显示" : "分组显示",
-          { [weak self] in
-            guard let self else { return }
-            self.grouped.toggle()
-            UserDefaults.standard.set(self.grouped, forKey: "images.grouped")
-            self.reload()
-          }
+          { [weak self] in self?.toggleGrouping() }
         ),
-        (
-          "回收站",
-          { [weak self] in
-            self?.studioSection = 3
-            self?.search.text = ""
-            self?.reload()
-          }
-        ),
+        ("回收站", { [weak self] in self?.show(.trash) }),
       ])
   }
   private func quickPrompts() {
@@ -454,15 +458,43 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
         (item.name, { [weak self] in self?.input.insertText(item.prompt) })
       })
   }
+  private func addReference(from file: URL) {
+    guard remainingReferences() > 0 else { return }
+    loadingPhotos += 1
+    gallery.isUserInteractionEnabled = false
+    updateComposer()
+    Task { [weak self] in
+      let data = await ImageService.referenceJPEG(at: file)
+      guard let self else { return }
+      self.loadingPhotos -= 1
+      self.gallery.isUserInteractionEnabled = true
+      self.updateComposer()
+      guard self.viewIfLoaded?.window != nil else { return }
+      guard let data else {
+        self.notice("无法加入参考图，请使用 8 MB 以内的图片。")
+        return
+      }
+      guard self.remainingReferences() > 0 else { return }
+      self.references.append(data)
+      self.requestID = UUID().uuidString
+      self.show(.creation)
+    }
+  }
+
+  private func remainingReferences() -> Int {
+    let limit = provider?.maxReferences ?? 4
+    let remaining = limit - references.count - loadingPhotos
+    if remaining <= 0 {
+      notice(limit == 0 ? "此模型不支持参考图" : "最多添加 \(limit) 张参考图")
+    }
+    return remaining
+  }
+
   private func pickReference() {
     var config = PHPickerConfiguration()
     config.filter = .images
-    let limit = provider?.maxReferences ?? 4
-    let remaining = limit - references.count - loadingPhotos
-    guard remaining > 0 else {
-      notice(limit == 0 ? "此模型不支持参考图" : "最多添加 \(limit) 张参考图")
-      return
-    }
+    let remaining = remainingReferences()
+    guard remaining > 0 else { return }
     config.selectionLimit = remaining
     let picker = PHPickerViewController(configuration: config)
     picker.delegate = self
@@ -514,26 +546,14 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
         (
           item.favorite ? "取消收藏" : "收藏",
           { [weak self] in
-            do {
-              try self?.library?.update(item) { $0.favorite.toggle() }
-              self?.reload()
-            } catch { self?.notice("收藏失败", error.localizedDescription) }
+            self?.change(.favorite(!item.favorite), files: [item.filename])
           }
         ))
       choices.append(
         (
           "用作参考图",
           { [weak self] in
-            guard let image = UIImage(contentsOfFile: file.path),
-              let data = image.jpegData(compressionQuality: 0.9)
-            else { return }
-            guard let self, self.references.count < 4, data.count <= 8_388_608 else {
-              self?.notice("最多添加 4 张参考图，每张不能超过 8 MB。")
-              return
-            }
-            self.references.append(data)
-            self.requestID = UUID().uuidString
-            self.show(0)
+            self?.addReference(from: file)
           }
         ))
       if !item.prompt.isEmpty {
@@ -543,7 +563,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
             { [weak self] in
               self?.input.text = item.prompt
               self?.requestID = UUID().uuidString
-              self?.show(0)
+              self?.show(.creation)
             }
           ))
       }
@@ -552,10 +572,7 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
       (
         item.deleted ? "恢复" : "移至回收站",
         { [weak self] in
-          do {
-            try self?.library?.update(item) { $0.deleted.toggle() }
-            self?.reload()
-          } catch { self?.notice("更新失败", error.localizedDescription) }
+          self?.change(item.deleted ? .restore : .trash, files: [item.filename])
         }
       ))
     choose(item.model.isEmpty ? "图片" : item.model, options: choices, message: item.prompt)
@@ -595,13 +612,14 @@ final class ImageGenerationViewController: UIViewController, UITextViewDelegate,
           prompt: text, provider: latest, options: options,
           references: attachments, requestID: id)
         try Task.checkCancellation()
-        for data in images {
-          if let name = try library?.add(data, prompt: text, model: chosen.model) {
-            recent.append(name)
-          }
-        }
+        let saved = try await StudioStore.shared.add(images, prompt: text, model: chosen.model)
+        library = saved.library
+        recent.formUnion(saved.files)
         requestID = UUID().uuidString
-        scroll.setContentOffset(.zero, animated: false)
+        if studioSection == .creation {
+          gallery.reset()
+          scroll.setContentOffset(.zero, animated: false)
+        }
       } catch let failure as ImageChannelIssue {
         if !Task.isCancelled { issue = failure }
       } catch {

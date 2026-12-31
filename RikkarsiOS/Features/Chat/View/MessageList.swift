@@ -260,12 +260,12 @@ extension ChatViewController {
         button.setImage(image, for: .normal)
         button.imageView?.contentMode = .scaleAspectFill
         button.addAction(UIAction { [weak self] _ in
-          if let files = payload.studioFiles, files.indices.contains(index),
-             let library = try? StudioLibrary(),
-             let original = library.entries.first(where: { !$0.deleted && $0.filename == files[index] }) {
-            self?.push(StudioPreview(file: library.url(original)))
-          } else {
-            self?.push(StudioPreview(preview: image))
+          self?.withOriginals(payload) { chat, files in
+            if let file = files[index] {
+              chat.push(StudioPreview(file: file))
+            } else {
+              chat.push(StudioPreview(preview: image))
+            }
           }
         }, for: .touchUpInside)
         let wrap = UIView()
@@ -286,18 +286,16 @@ extension ChatViewController {
       }
       album.accessibilityIdentifier = "message.album"
       let edit = UI.pill("继续创作", symbol: "wand.and.stars", selected: true) { [weak self] in
-        guard let self else { return }
-        let page = ImageGenerationViewController()
-        if self.provider.isImageModel { page.initialModel = self.provider }
-        if let file = payload.studioFiles?.first, let library = try? StudioLibrary(),
-          let item = library.entries.first(where: { !$0.deleted && $0.filename == file }),
-          let image = UIImage(contentsOfFile: library.url(item).path),
-          let data = image.jpegData(compressionQuality: 0.9), data.count <= 8_388_608 {
-          page.initialImages = [data]
-        } else if let encoded = payload.imageJPEGBase64.first, let data = Data(base64Encoded: encoded) {
-          page.initialImages = [data]
+        self?.withOriginals(payload) { chat, files in
+          let page = ImageGenerationViewController()
+          if chat.provider.isImageModel { page.initialModel = chat.provider }
+          if let file = files[0], let data = await ImageService.referenceJPEG(at: file) {
+            page.initialImages = [data]
+          } else if let encoded = payload.imageJPEGBase64.first, let data = Data(base64Encoded: encoded) {
+            page.initialImages = [data]
+          }
+          if chat.navigationController?.topViewController === chat { chat.push(page) }
         }
-        self.push(page)
       }
       edit.accessibilityIdentifier = "message.remix"
       row.addArrangedSubview(UI.stack([edit, album, UIView()], axis: .horizontal))
@@ -340,6 +338,19 @@ extension ChatViewController {
     return row
   }
 
+  private func withOriginals(_ picture: StoredChatPayload,
+                             action: @escaping (ChatViewController, [Int: URL]) async -> Void) {
+    let names = picture.studioFiles ?? []
+    Task { [weak self] in
+      let urls = await StudioStore.shared.originals(for: names)
+      guard let self, self.navigationController?.topViewController === self,
+        self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+      var indexed = [Int: URL]()
+      for (index, name) in names.enumerated() { indexed[index] = urls[name] }
+      await action(self, indexed)
+    }
+  }
+
   private func messageActions(_ item: MessageRecord, _ info: MessageInfo) -> UIView {
     let user = item.role == "user"
     let actions = UI.stack(axis: .horizontal, spacing: 6)
@@ -355,15 +366,13 @@ extension ChatViewController {
     let picture = item.role == "assistant" ? StoredChatPayload.decode(item.content) : nil
     if let picture, !picture.imageJPEGBase64.isEmpty {
       action("分享图片", "square.and.arrow.up") { chat in
-        let library = try? StudioLibrary()
-        let images: [Any] = picture.imageJPEGBase64.enumerated().compactMap { index, value -> Any? in
-          if let files = picture.studioFiles, files.indices.contains(index), let library,
-             let original = library.entries.first(where: { !$0.deleted && $0.filename == files[index] }) {
-            return library.url(original)
+        chat.withOriginals(picture) { chat, files in
+          let images = picture.imageJPEGBase64.enumerated().compactMap { index, value -> Any? in
+            if let file = files[index] { return file }
+            return Data(base64Encoded: value).flatMap { UIImage(data: $0) }
           }
-          return Data(base64Encoded: value).flatMap { UIImage(data: $0) }
+          if !images.isEmpty { chat.share(images) }
         }
-        if !images.isEmpty { chat.share(images) }
       }
     } else {
       action("复制", "doc.on.doc") { UIPasteboard.general.string = $0.displayContent(item.content) }

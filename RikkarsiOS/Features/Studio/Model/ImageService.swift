@@ -65,6 +65,15 @@ struct ImageOptions: Codable, Equatable {
 }
 
 struct ImageService {
+  @concurrent static func referenceJPEG(at file: URL) async -> Data? {
+    autoreleasepool {
+      guard let image = UIImage(contentsOfFile: file.path),
+        let data = image.jpegData(compressionQuality: 0.9), data.count <= 8_388_608
+      else { return nil }
+      return data
+    }
+  }
+
   static func request(
     provider: ProviderRecord, prompt: String, options: ImageOptions,
     references: [Data] = [], key: String?, headers: [String: String] = [:],

@@ -337,16 +337,26 @@ extension ChatViewController {
         let generated = try await ImageService.generate(prompt: text, provider: provider, options: options,
                                                         references: images, requestID: imageRequestID)
         try Task.checkCancellation()
-        let previews = generated.compactMap { data -> String? in
-            guard let image = UIImage(data: data) else { return nil }
-            let thumb = image.preparingThumbnail(of: CGSize(width: 900, height: 900)) ?? image
-            return thumb.jpegData(compressionQuality: 0.86)?.base64EncodedString()
-        }
-        guard !previews.isEmpty else { throw ProviderFormError("无法读取生图结果。") }
-        var library = try StudioLibrary()
-        let files = try generated.map { try library.add($0, prompt: text, model: provider.model) }
+        let previews = try await Self.imagePreviews(generated)
+        let files = try await StudioStore.shared.add(generated, prompt: text, model: provider.model).files
+        try Task.checkCancellation()
         let reply = StoredChatPayload(format: "rikkars-chat-v1", text: "已生成 \(previews.count) 张图片", imageJPEGBase64: previews, studioFiles: files)
         let stored = String(decoding: try JSONEncoder().encode(reply), as: UTF8.self)
         try saveReply(ChatCompletionResult(model: provider.model, text: stored, toolCalls: []))
+    }
+
+    @concurrent private static func imagePreviews(_ images: [Data]) async throws -> [String] {
+        guard !images.isEmpty else { throw ProviderFormError("无法读取生图结果。") }
+        return try images.map { data in
+            try Task.checkCancellation()
+            return try autoreleasepool {
+                guard let image = UIImage(data: data) else { throw ProviderFormError("无法读取生图结果。") }
+                let thumb = image.preparingThumbnail(of: CGSize(width: 900, height: 900)) ?? image
+                guard let jpeg = thumb.jpegData(compressionQuality: 0.86) else {
+                    throw ProviderFormError("无法读取生图结果。")
+                }
+                return jpeg.base64EncodedString()
+            }
+        }
     }
 }
